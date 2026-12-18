@@ -7,11 +7,46 @@ require './inc/listing.php';
 $home = get_home_lists();
 
 // Real titles as one-tap starting points, from the cached popular list.
-$suggestions = array_slice(array_filter(array_map('tmdb_title', $home['popular_movies'])), 0, 5);
+// Linked by clean URL, not as a name search, so a tap is not counted as a
+// typed search in GA4's site search report.
+$suggestions = array_slice(array_values(array_filter($home['popular_movies'], fn($m) => tmdb_title($m) !== '' && !empty($m['id']))), 0, 5);
 
-$page_title = 'Recommended Movies — find what to watch next';
+$page_title = 'Recommended Movies and TV shows — find what to watch next';
 $page_description = 'Search any movie or TV show and get recommendations built from its cast, genres and closest matches.';
 $show_header_search = true;
+$page_canonical = SITE_URL . '/';
+$page_jsonld = [
+    [
+        '@context' => 'https://schema.org',
+        '@type' => 'WebSite',
+        '@id' => SITE_URL . '/#website',
+        'name' => 'Recommended Movies and TV shows',
+        'alternateName' => 'Recommended Movies',
+        'url' => SITE_URL . '/',
+        'description' => $page_description,
+        'publisher' => ['@id' => SITE_URL . '/#organization'],
+        'creator' => [
+            '@type' => 'Organization',
+            'name' => 'TheAfricanBoss',
+            'url' => 'https://theafricanboss.com',
+            'description' => 'Designs and develops business websites, eCommerce platforms, web applications, mobile apps and integrations.',
+        ],
+    ],
+    [
+        '@context' => 'https://schema.org',
+        '@type' => 'Organization',
+        '@id' => SITE_URL . '/#organization',
+        'name' => 'Recommended Movies and TV shows',
+        'url' => SITE_URL . '/',
+        'logo' => SITE_URL . '/assets/logo.png',
+        'email' => 'info@theafricanboss.com',
+        'sameAs' => ['https://github.com/theafricanboss/recommendedmovies.org'],
+    ],
+];
+// Lets browsers and a CDN reuse the home page; its lists refresh every 6h.
+// If TMDB returned nothing (an outage), the empty page is not cached.
+$home_has_lists = !empty($home['popular_movies']) || !empty($home['popular_shows']);
+header($home_has_lists ? 'Cache-Control: public, max-age=600, s-maxage=21600' : 'Cache-Control: no-store');
 include './inc/header.php';
 ?>
 <style>
@@ -24,6 +59,11 @@ include './inc/header.php';
 
     <section class="shell hero-home">
         <div>
+            <a class="brand hero-home__brand" href="/" aria-label="Recommended Movies and TV shows home">
+                <img class="brand__logo" src="/assets/logo-128.png" alt="" width="40" height="40">
+                <span class="brand__name">Recommended Movies and TV shows</span>
+            </a>
+
             <p class="hero-home__eyebrow">
                 <b>&#9733;</b> cast, genre &amp; similarity matching
             </p>
@@ -55,7 +95,7 @@ include './inc/header.php';
                 <div class="hero-home__suggestions">
                     <span class="label">Trending now:</span>
                     <?php foreach ($suggestions as $suggestion) : ?>
-                    <a class="chip" href="/search.php?t=movie&amp;n=<?php echo urlencode($suggestion); ?>"><?php echo htmlspecialchars($suggestion); ?></a>
+                    <a class="chip" href="<?php echo htmlspecialchars(title_path('movie', $suggestion['id'], tmdb_title($suggestion))); ?>"><?php echo htmlspecialchars(tmdb_title($suggestion)); ?></a>
                     <?php endforeach; ?>
                 </div>
                 <?php endif; ?>

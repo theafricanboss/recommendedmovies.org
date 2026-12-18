@@ -1,5 +1,15 @@
 <?php
-require_once '././vendor/autoload.php';
+// Never show PHP warnings to visitors: they reveal server paths. Errors still
+// go to the server's error log. Local development (php -S, or a localhost
+// host name) keeps them on screen.
+$is_local = PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli'
+    || preg_match('/^(localhost|127\.0\.0\.1)(:\d+)?$/', $_SERVER['HTTP_HOST'] ?? '');
+if (!$is_local) {
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
+}
+
+require_once __DIR__ . '/../vendor/autoload.php';
 use Dotenv\Dotenv;
 $dotenv = Dotenv::createImmutable(dirname(__DIR__, 2), '.env');
 $dotenv->safeLoad();
@@ -24,33 +34,140 @@ define('TMDB_CACHE_DIR', dirname(__DIR__, 2) . '/storage/tmdb-cache');
 define('TMDB_CACHE_MAX_FILES', 12000); // hard cap: bounds inode usage regardless of traffic
 define('TMDB_CACHE_MAX_AGE', 777600); // 9 days — past every TTL used in this file (max 7d), so always safe to sweep
 define('TMDB_TIMEOUT', 10); // seconds allowed per TMDB request
+// Fixed origin for canonical URLs. Never build these from the Host header:
+// pages are cached, so a spoofed Host would be stored and served to everyone.
+define('SITE_URL', 'https://recommendedmovies.org');
+// How long a fully rendered results page is reused before being rebuilt.
+// Crawlers re-requesting the same title then cost one file read, not a
+// dozen TMDB lookups and the ranking work.
+// After a markup change, clear ../storage/tmdb-cache (and purge the CDN),
+// or old rendered pages keep being served until this expires.
+define('PAGE_CACHE_TTL', 43200); // 12 hours
 
-if (empty(TMDB_API_KEY)) {
-  echo_error("TMDB_API_KEY is not set", 500);
+/**
+ * URL-safe slug from a title: "Spider-Man: No Way Home" -> "spider-man-no-way-home".
+ * Accents are transliterated; titles with no Latin characters give ''.
+ */
+function title_slug($name) {
+    $name = html_entity_decode((string) $name, ENT_QUOTES, 'UTF-8');
+    $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $name);
+    if ($ascii === false) $ascii = $name;
+    // Some iconv builds write accents as separate marks (é -> 'e); drop them,
+    // and apostrophes too, so "Amélie" and "Schindler's" stay one word.
+    $slug = strtolower(str_replace(["'", '"', '`', '^', '~'], '', $ascii));
+    $slug = preg_replace('/[^a-z0-9]+/', '-', $slug);
+    $slug = trim($slug, '-');
+    return substr($slug, 0, 80);
 }
 
-function echo_error($text, $status = 404) {
+/**
+ * Site path of a title's recommendations page: /movie/27205-inception.
+ * The id is what the page is looked up by; the slug is for people and search
+ * engines (see the rewrite in .htaccess).
+ */
+function title_path($type, $id, $name = '') {
+    $type = $type === 'tv' ? 'tv' : 'movie';
+    $slug = title_slug($name);
+    return '/' . $type . '/' . (int) $id . ($slug !== '' ? '-' . $slug : '');
+}
+
+function title_url($type, $id, $name = '') {
+    return SITE_URL . title_path($type, $id, $name);
+}
+
+if (empty(TMDB_API_KEY)) {
+  echo_error("Unable to access data", 500);
+}
+
+/**
+ * <head> markup every page shares, including the standalone error page:
+ * icons, the self-hosted font, the stylesheet, and Google Consent Mode
+ * defaults followed by Google Tag Manager. Keeping it in one place means no
+ * page can load the tag manager without the consent defaults in front of it.
+ */
+function site_head_assets() {
+    // The stylesheet URL changes whenever the file does, so browsers that
+    // cached the old one fetch the new one on their next page view.
+    $css_version = @filemtime(__DIR__ . '/../assets/app.css') ?: '1';
+    return str_replace('{css_version}', (string) $css_version, <<<'HTML'
+    <link rel="icon" href="/assets/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16x16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+    <link rel="manifest" href="/assets/site.webmanifest">
+    <link rel="preload" href="/assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/assets/app.css?v={css_version}">
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      // Google Consent Mode v2. Must run before the tag manager loads.
+      //
+      // EEA, UK and Switzerland need opt-in consent: analytics starts denied
+      // and the footer shows an Accept / Decline banner; accepting grants
+      // analytics_storage. Everywhere else consent is implied: analytics is
+      // granted and the footer shows a notice. A saved choice (rm-consent,
+      // set by the banner or "Cookie settings") overrides the default.
+      //
+      // Which visitors get the opt-in is decided twice, to stay on the safe
+      // side: Google's IP-based region list below, and the browser's time
+      // zone (pages are cached and shared, so the server cannot tailor them).
+      var rmTimeZone = '';
+      try { rmTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+      window.rmConsentOptIn = /^Europe\//.test(rmTimeZone) || [
+        'Atlantic/Reykjavik', 'Atlantic/Canary', 'Atlantic/Madeira', 'Atlantic/Azores', 'Atlantic/Faroe',
+        'Arctic/Longyearbyen', 'Asia/Nicosia', 'Asia/Famagusta', 'Indian/Reunion', 'Indian/Mayotte',
+        'America/Martinique', 'America/Guadeloupe', 'America/Cayenne', 'America/Marigot'
+      ].indexOf(rmTimeZone) !== -1;
+      gtag('consent', 'default', {
+        ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied',
+        region: ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IS','IE','IT','LV','LI','LT','LU','MT','NL','NO','PL','PT','RO','SK','SI','ES','SE','GB','CH'],
+        wait_for_update: 500
+      });
+      var rmDefault = window.rmConsentOptIn ? 'denied' : 'granted';
+      gtag('consent', 'default', {
+        ad_storage: rmDefault, ad_user_data: rmDefault, ad_personalization: rmDefault, analytics_storage: rmDefault,
+        wait_for_update: 500
+      });
+      try {
+        var savedConsent = localStorage.getItem('rm-consent');
+        if (savedConsent === 'granted' || savedConsent === 'denied') {
+          gtag('consent', 'update', { analytics_storage: savedConsent });
+        }
+      } catch (e) {}
+      gtag('js', new Date());
+    </script>
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-MJZ9H2HL"></script>
+HTML);
+}
+
+function echo_error($text, $status = 404, $heading = "We couldn't build that list", $page_title = 'Nothing found') {
     http_response_code($status);
+    // Replaces any caching header the page set earlier: an error can come
+    // from a brief TMDB outage, and a CDN must not keep serving it for hours.
+    if (!headers_sent()) {
+        header('Cache-Control: no-store');
+        header_remove('X-Page-Cache');
+    }
     $message = htmlspecialchars($text);
+    $heading = htmlspecialchars($heading);
+    $page_title = htmlspecialchars($page_title);
+    $head = site_head_assets();
     echo <<<HTML
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Nothing found | Recommended Movies</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&display=swap">
-<link rel="stylesheet" href="/assets/app.css">
+<meta name="robots" content="noindex, follow">
+<title>{$page_title} | Recommended Movies and TV shows</title>
+{$head}
 </head>
 <body>
 <main class="state">
   <div class="state__icon" aria-hidden="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/><path d="M8.5 11h5"/></svg>
   </div>
-  <h1 class="state__title">We couldn't build that list</h1>
+  <h1 class="state__title">{$heading}</h1>
   <p class="state__text">$message</p>
   <form class="searchbar searchbar--lg" method="get" action="/search.php" role="search">
     <label class="sr-only" for="state-q">Title</label>
@@ -63,7 +180,7 @@ function echo_error($text, $status = 404) {
     </div>
     <button class="btn btn--accent" type="submit">Search</button>
   </form>
-  <p class="state__meta"><a href="/">Back to home</a> &middot; <a href="mailto:info@recommendedmovies.org">Contact support</a></p>
+  <p class="state__meta"><a href="/">Back to home</a> &middot; <a href="mailto:info@theafricanboss.com">Contact support</a></p>
 </main>
 </body>
 </html>

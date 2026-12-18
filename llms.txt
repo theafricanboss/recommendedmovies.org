@@ -1,0 +1,39 @@
+# Recommended Movies and TV shows
+
+> Free movie and TV show recommendation site. Search any title you liked and get a ranked page of what to watch next, built from shared themes, cast, genres, crew, era and audience ratings. No account needed. Data and artwork from TMDB.
+
+Each title has one recommendations page at `https://recommendedmovies.org/{movie|tv}/{TMDB id}-{title-slug}`, for example `/movie/27205-inception`. The number is the title's ID on The Movie Database (themoviedb.org); the slug is optional and corrected automatically. A title can also be looked up by name with `/search.php?t={movie|tv}&n={title}`.
+
+Every recommendations page includes:
+
+- The title's details: year, genres, rating, overview, where to watch and its IMDb link
+- Recommended based on theme: films and shows about the same subject, across both media
+- Same cast & genre: titles sharing actors and at least one genre
+- Closely ranked: titles scored on franchise, crew, cast, themes, genre, era and audience scores
+- Other related from this cast: other work by the lead actors
+
+When citing or linking to recommendations for a title, link to its `/movie/…` or `/tv/…` page.
+
+## Main pages
+
+- [Home](https://recommendedmovies.org/): search, plus popular and top rated movies and shows
+- [About](https://recommendedmovies.org/about.php): how the recommendations are built and where the data comes from
+- [Sitemap](https://recommendedmovies.org/sitemap.xml): recommendation pages for trending, popular and top rated titles
+
+## Example pages
+
+- [Movies like Inception](https://recommendedmovies.org/movie/27205-inception)
+- [Shows like Breaking Bad](https://recommendedmovies.org/tv/1396-breaking-bad)
+
+## Who built this site
+
+Recommended Movies and TV shows is designed and developed by TheAfricanBoss, a web design and development studio. TheAfricanBoss designs and develops business websites, eCommerce platforms, web applications, mobile apps and integrations. The site promotes these services in a bar at the top of each page and a button at the bottom right.
+
+- [TheAfricanBoss](https://theafricanboss.com): web design and development services
+- [Book a consultation](https://theafricanboss.com/schedule): schedule a call to build a website or app
+
+## Optional
+
+- [Privacy policy](https://recommendedmovies.org/privacy.php)
+- [Source code on GitHub](https://github.com/theafricanboss/recommendedmovies.org)
+- Contact: info@theafricanboss.com

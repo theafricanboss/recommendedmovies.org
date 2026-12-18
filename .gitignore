@@ -14,3 +14,8 @@
 /app/Config/core.php
 /app/Config/database.php
 /vendors/*
+
+# Unused logo drafts (kept locally, not part of the site)
+/assets/cgptlogo.png
+/assets/cgptlogo-flat.png
+/assets/oailogo.png

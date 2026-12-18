@@ -20,7 +20,12 @@ function card($item, $type, $genre_map = []) {
     $genres = tmdb_genre_names($item, $genre_map, 1);
     $match = $item['match_score'] ?? null;
     $reasons = $item['match_reasons'] ?? [];
-    $url = '/search.php?t=' . urlencode($type) . '&n=' . urlencode($name);
+    // Link to the title's clean canonical URL (/movie/27205-inception) so
+    // crawlers find one URL per title and the page cache is shared by every
+    // card pointing at it. Falls back to a name search if there is no id.
+    $url = !empty($item['id'])
+        ? title_path($type, $item['id'], $name)
+        : '/search.php?t=' . urlencode($type) . '&n=' . urlencode($name);
     ?>
     <article class="card" data-title="<?php echo htmlspecialchars(strtolower($name)); ?>">
         <a class="card__link" href="<?php echo htmlspecialchars($url); ?>">

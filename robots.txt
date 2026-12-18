@@ -1,0 +1,42 @@
+# robots.txt for recommendedmovies.org
+# Note: Crawl-delay (seconds between requests) is a non-standard directive.
+# It is honored by some crawlers (e.g. ClaudeBot, Bingbot) and ignored by others (e.g. Googlebot).
+# A crawler obeys only the most specific group matching its user agent.
+
+# AI training crawlers: heaviest traffic, no search or referral benefit.
+# Slowed down and kept off the results pages, which are the costly ones.
+User-agent: ClaudeBot
+User-agent: GPTBot
+User-agent: CCBot
+User-agent: meta-externalagent
+Crawl-delay: 60
+Disallow: /search.php
+Disallow: /movie/
+Disallow: /tv/
+
+# AI search/answer crawlers: these cite and link back, so they may index
+# everything, at a slower pace.
+User-agent: OAI-SearchBot
+User-agent: DuckAssistBot
+User-agent: PerplexityBot
+Crawl-delay: 10
+Allow: /
+
+# Meta link previews (Facebook, WhatsApp, Instagram): needed so shared
+# results pages show a preview card.
+User-agent: meta-webindexer
+User-agent: facebookexternalhit
+Crawl-delay: 5
+Allow: /
+
+# Known for aggressive crawling: blocked entirely
+User-agent: Bytespider
+Disallow: /
+
+# Search engines and everyone else: index the whole site
+User-agent: *
+Crawl-delay: 2
+Allow: /
+
+# Sitemap of the homepage and popular titles
+Sitemap: https://recommendedmovies.org/sitemap.xml

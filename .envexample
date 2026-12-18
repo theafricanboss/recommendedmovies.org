@@ -1,0 +1,5 @@
+# Copy this file to ../.env (one level ABOVE the client folder, outside the
+# web root) and fill in the values. Never commit the real .env.
+
+# TMDB API key (v3 auth): https://www.themoviedb.org/settings/api
+TMDB_API_KEY=

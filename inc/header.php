@@ -4,13 +4,24 @@
  *   $page_title, $page_description, $page_image
  *   $header_query, $header_type   — prefill the compact header search
  *   $show_header_search           — false on the home page (the hero has one)
+ *   $page_noindex                 — true to keep a page out of search results
+ *   $page_canonical               — absolute canonical URL for the page
+ *   $page_image_alt               — alt text for $page_image in link previews
+ *   $page_jsonld                  — array of schema.org objects, output as JSON-LD
  */
-$page_title = $page_title ?? 'Recommended Movies — find what to watch next';
+$page_title = $page_title ?? 'Recommended Movies and TV shows — find what to watch next';
 $page_description = $page_description ?? 'Search any movie or TV show and get recommendations built from its cast, genres and closest matches.';
-$page_image = $page_image ?? '';
+// Link previews always get a picture: the title's backdrop when there is
+// one, else the branded 1200x630 card.
+$page_image_is_default = empty($page_image);
+$page_image = $page_image_is_default ? SITE_URL . '/assets/default.jpg' : $page_image;
+$page_image_alt = $page_image_alt ?? 'Recommended Movies and TV shows';
+$page_jsonld = $page_jsonld ?? [];
 $header_query = $header_query ?? '';
 $header_type = ($header_type ?? 'movie') === 'tv' ? 'tv' : 'movie';
 $show_header_search = $show_header_search ?? true;
+$page_noindex = $page_noindex ?? false;
+$page_canonical = $page_canonical ?? '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -21,26 +32,61 @@ $show_header_search = $show_header_search ?? true;
     <meta name="theme-color" content="#08090d">
     <title><?php echo htmlspecialchars($page_title); ?></title>
     <meta name="description" content="<?php echo htmlspecialchars($page_description); ?>">
+    <meta property="og:site_name" content="Recommended Movies and TV shows">
     <meta property="og:title" content="<?php echo htmlspecialchars($page_title); ?>">
     <meta property="og:description" content="<?php echo htmlspecialchars($page_description); ?>">
     <meta property="og:type" content="website">
-    <?php if ($page_image) : ?>
+    <meta property="og:locale" content="en_US">
     <meta property="og:image" content="<?php echo htmlspecialchars($page_image); ?>">
-    <meta name="twitter:card" content="summary_large_image">
+    <?php if ($page_image_is_default) : ?>
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
     <?php endif; ?>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <meta property="og:image:alt" content="<?php echo htmlspecialchars($page_image_alt); ?>">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="<?php echo htmlspecialchars($page_title); ?>">
+    <meta name="twitter:description" content="<?php echo htmlspecialchars($page_description); ?>">
+    <meta name="twitter:image" content="<?php echo htmlspecialchars($page_image); ?>">
+    <meta name="twitter:image:alt" content="<?php echo htmlspecialchars($page_image_alt); ?>">
+    <?php foreach ($page_jsonld as $schema) : ?>
+    <script type="application/ld+json"><?php echo json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?></script>
+    <?php endforeach; ?>
+    <?php if ($page_noindex) : ?>
+    <meta name="robots" content="noindex, follow">
+    <?php endif; ?>
+    <?php if ($page_canonical) : ?>
+    <link rel="canonical" href="<?php echo htmlspecialchars($page_canonical); ?>">
+    <meta property="og:url" content="<?php echo htmlspecialchars($page_canonical); ?>">
+    <?php endif; ?>
     <link rel="preconnect" href="https://image.tmdb.org">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-    <link rel="stylesheet" href="/assets/app.css">
+<?php echo site_head_assets(); ?>
 </head>
 
 <body>
     <a class="sr-only" href="#main">Skip to content</a>
 
+    <aside class="promo-bar" aria-label="Website design and development">
+        <div class="shell promo-bar__inner">
+            <span class="promo-bar__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>
+            </span>
+            <p class="promo-bar__text">
+                <strong>Like this website? <span class="promo-bar__shine">Let's build yours.</span></strong>
+                <span class="promo-bar__sub">Building $1-5k+ top websites, eCommerce stores and web/mobile apps that win over customers.</span>
+            </p>
+            <a class="promo-bar__cta" href="https://theafricanboss.com/schedule?utm_source=recommendedmovies&amp;utm_medium=referral&amp;utm_campaign=site_promo&amp;utm_content=announcement_bar" target="_blank" rel="noopener">
+                <span>Book a free<span class="promo-bar__cta-more"> Zoom</span> consultation</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </a>
+        </div>
+    </aside>
+
     <header class="site-header" data-site-header>
         <div class="shell site-header__inner">
-            <a class="brand" href="/" aria-label="Recommended Movies home">Recommended Movies</a>
+            <a class="brand" href="/" aria-label="Recommended Movies and TV shows home">
+                <img class="brand__logo" src="/assets/logo-128.png" alt="" width="40" height="40">
+                <span class="brand__name">Recommended Movies and TV shows</span>
+            </a>
 
             <?php if ($show_header_search) : ?>
             <form class="searchbar" method="get" action="/search.php" role="search">
