@@ -20,7 +20,7 @@
             <button class="promo-fab__close" type="button" aria-label="Close" data-promo-fab-close>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
-            <h2 class="promo-fab__title" id="promo-fab-title">Like this website? <span>Let's build yours.</span></h2>
+            <h2 class="promo-fab__title" id="promo-fab-title">Need a website? <span>Let's build yours.</span></h2>
             <p class="promo-fab__text">We design and develop business websites, eCommerce platforms, web applications, mobile apps and integrations.</p>
             <ul class="promo-fab__tags">
                 <li>Websites</li>
@@ -41,6 +41,12 @@
             <span class="promo-fab__dot" aria-hidden="true"></span>
         </button>
     </div>
+
+    <!-- Live visitor count: filled in and shown by the script below. -->
+    <p class="live-badge" data-live-badge hidden>
+        <span class="live-badge__dot" aria-hidden="true"></span>
+        <span><strong data-live-count></strong> live users</span>
+    </p>
 
     <!-- Two modes, set by the script below: "notice" (implied consent, outside
          the EEA/UK/CH) and "choice" (opt-in, EEA/UK/CH and "Cookie settings"). -->
@@ -273,6 +279,32 @@
             document.addEventListener('click', function (event) {
                 if (fab.classList.contains('is-open') && !fab.contains(event.target)) setFabOpen(false);
             });
+        }
+
+        // Live visitor badge: ping on load, then every 5 minutes while the tab
+        // is visible. The server counts visitors over the last 30 minutes and
+        // answers null when there are too few to show (see presence.php).
+        var badge = document.querySelector('[data-live-badge]');
+        if (badge && window.fetch) {
+            var pingEvery = 5 * 60 * 1000;
+            var lastPing = 0;
+            var ping = function () {
+                if (document.hidden || Date.now() - lastPing < pingEvery) return;
+                lastPing = Date.now();
+                fetch('/presence.php', { method: 'POST', cache: 'no-store' })
+                    .then(function (response) { return response.ok ? response.json() : {}; })
+                    .then(function (data) {
+                        var show = typeof data.count === 'number';
+                        if (show) {
+                            badge.querySelector('[data-live-count]').textContent = data.count.toLocaleString('en-US');
+                        }
+                        badge.hidden = !show;
+                    })
+                    .catch(function () { badge.hidden = true; });
+            };
+            ping();
+            setInterval(ping, 30 * 1000);
+            document.addEventListener('visibilitychange', ping);
         }
 
         // Highlight the shelf currently in view in the jump nav.

@@ -71,7 +71,7 @@ $page_canonical = $page_canonical ?? '';
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>
             </span>
             <p class="promo-bar__text">
-                <strong>Like this website? <span class="promo-bar__shine">Let's build yours.</span></strong>
+                <strong>Need a website? <span class="promo-bar__shine">Let's build yours.</span></strong>
                 <span class="promo-bar__sub">Building $1-5k+ top websites, eCommerce stores and web/mobile apps that win over customers.</span>
             </p>
             <a class="promo-bar__cta" href="https://theafricanboss.com/schedule?utm_source=recommendedmovies&amp;utm_medium=referral&amp;utm_campaign=site_promo&amp;utm_content=announcement_bar" target="_blank" rel="noopener">

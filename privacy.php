@@ -10,7 +10,7 @@ include './inc/header.php';
 
     <article class="shell prose">
         <h1>Privacy policy</h1>
-        <p class="prose__meta">Last updated: 18 December 2026</p>
+        <p class="prose__meta">Last updated: 19 December 2026</p>
 
         <p>
             Recommended Movies and TV shows (<?php echo htmlspecialchars(preg_replace('#^https?://#', '', SITE_URL)); ?>)
@@ -59,6 +59,15 @@ include './inc/header.php';
             <li>
                 <strong>Server logs.</strong> Like every website, our host records requests (IP address,
                 browser, page and time) for security and to keep the site running.
+            </li>
+            <li id="live-count">
+                <strong>Live visitor count.</strong> The "live users" badge at the bottom left shows how many visitors, including
+                automated ones such as search engine bots, the site has seen in the last 30 minutes. It stays hidden
+                when there are fewer than 5. To count each visitor once, our server turns your IP address and browser
+                name into a scrambled code, using a secret key that is replaced about once a day, and stores that code
+                with the time you were last seen. The count itself does not store your IP address, sets no cookies,
+                saves nothing on your device and is not shared with anyone. Our legal basis is our legitimate
+                interest in showing how active the site is.
             </li>
             <li>
                 <strong>Your cookie choice.</strong> Whether you accepted or declined analytics, or closed the
@@ -111,6 +120,8 @@ include './inc/header.php';
         <p>
             Analytics data is kept for the retention period set in our Google Analytics property.
             Server logs are kept by our host for a limited period for security purposes.
+            Codes in the live visitor count stop counting after 30 minutes and are deleted the next time
+            the count updates.
         </p>
 
         <h2>Children</h2>

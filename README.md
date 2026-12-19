@@ -13,7 +13,7 @@ Each results page combines four kinds of recommendations:
 
 All data and artwork comes from [TMDB](https://www.themoviedb.org/). This site uses the TMDB API but is not endorsed or certified by TMDB.
 
-Designed and developed by [TheAfricanBoss](https://theafricanboss.com), which also builds business websites, eCommerce platforms, web applications, mobile apps and integrations. Like this website? [Book a call](https://theafricanboss.com/schedule) and let's build yours. See [House promotion](#house-promotion) for how the site promotes these services.
+Designed and developed by [TheAfricanBoss](https://theafricanboss.com), which also builds business websites, eCommerce platforms, web applications, mobile apps and integrations. Need a website? [Book a call](https://theafricanboss.com/schedule) and let's build yours. See [House promotion](#house-promotion) for how the site promotes these services.
 
 ## Requirements
 
@@ -29,7 +29,9 @@ The `client` folder is the web root. The `.env` file and the cache folder sit on
 ```
 recommended-movies/
 ├── .env                  # TMDB_API_KEY=...
-├── storage/tmdb-cache/   # created automatically
+├── storage/              # created automatically
+│   ├── tmdb-cache/       # TMDB responses and rendered pages
+│   └── presence.json     # live visitor count
 └── client/               # web root (this repository)
 ```
 
@@ -58,7 +60,7 @@ Then open `http://localhost:8090`. Without `router.php`, title pages such as `/m
 
 1. Back up the live site, including any existing `.htaccess`. If the server already has one (for example from cPanel), merge these rules into it instead of overwriting it.
 2. Check the server runs PHP 8.x (7.4 at least) with `curl`, `mbstring` and `iconv`.
-3. Put `.env` (with `TMDB_API_KEY`) one level above the web root, and make sure PHP can create and write `storage/tmdb-cache` next to it.
+3. Put `.env` (with `TMDB_API_KEY`) one level above the web root, and make sure PHP can create and write the `storage` folder next to it.
 4. Upload the `client` folder as the web root, without `.git` or the ignored logo drafts, then run `composer install --no-dev` (or upload `vendor/`).
 5. If page markup changed since the last deploy, delete the `storage/tmdb-cache` folder on the server (see [Caching](#caching-and-crawler-load)).
 
@@ -99,6 +101,7 @@ index.php         Home page
 search.php        Results page for one title (by id or by name)
 about.php         About page
 privacy.php       Privacy policy
+presence.php      Live visitor count for the badge (JSON)
 sitemap.php       XML sitemap of trending, popular and top rated titles
 router.php        Router for PHP's built-in server (local development only)
 .htaccess         Clean URLs, sitemap and icon aliases, blocks vendor/ and project files
@@ -109,7 +112,7 @@ inc/
   concepts.php    Thematic (keyword-based) similarity
   listing.php     Card and shelf rendering
   header.php      <head>, meta tags, structured data, consent defaults, promo bar, site header
-  footer.php      Footer, floating promo button, cookie notice, share button and page scripts
+  footer.php      Footer, floating promo button, live visitor badge, cookie notice, share button and page scripts
 assets/
   app.css         The only stylesheet the site loads
   fonts/          Inter (self-hosted, woff2) and its licence
@@ -134,6 +137,19 @@ PHP errors are logged, not shown to visitors, unless the site runs on `localhost
 - **Stylesheet.** Pages link `app.css?v=<file modification time>`, so editing the stylesheet changes its URL and browsers fetch the new one on their next page view. That is why `.htaccess` can let browsers keep CSS for 30 days.
 - **Cloudflare.** If the site is behind Cloudflare, add a Cache Rule to cache `/`, `/movie/*`, `/tv/*`, `/search.php` and the text pages, using the origin's cache headers. A rate limiting rule on the results pages also helps against bots that ignore `robots.txt`.
 - **Crawlers.** `robots.txt` lets search engines and AI search bots index everything. AI training bots get a 60-second crawl delay and are kept off results pages. Bytespider is blocked.
+
+## Live visitor badge
+
+The badge at the bottom left reads "{n} live users". It needs no database.
+
+- **What it counts:** visitors that pinged `presence.php` in the last 30 minutes. Every ping counts, bots included, but each visitor counts once however many pages they open. It shows recent activity, not only people on the site at this second.
+- **Pings:** each page pings on load, then every 5 minutes while its tab is visible (`inc/footer.php`). Each reply carries the current count, so the number updates without a reload, up to 5 minutes behind. This works on cached pages too. Bots that do not run JavaScript never ping, so they are not counted.
+- **Minimum:** below 5 visitors the server answers `{"count": null}` and the badge stays hidden.
+- **Telling visitors apart:** a keyed hash of IP address and browser name, with a key replaced daily. People on one network with identical browsers count as one.
+- **Storage:** `../storage/presence.json`, outside the web root and this repository. It holds no IP addresses. Deleting it only resets the count.
+- **Settings:** `PRESENCE_WINDOW` and `PRESENCE_MIN` at the top of `presence.php`. If you change either, update `privacy.php` and `llms.txt` too.
+- **CDN:** the response is sent with `Cache-Control: no-store`. Do not add a Cloudflare rule that caches `/presence.php`.
+- **Layout:** styles are in section 16 of `assets/app.css`. On screens up to 1320px the badge is hidden while the cookie notice is showing. Error pages built by `echo_error()` do not show it.
 
 ## SEO and sharing
 

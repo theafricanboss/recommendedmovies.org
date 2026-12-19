@@ -56,7 +56,7 @@ include './inc/header.php';
             Recommended Movies and TV shows is designed and developed by
             <a href="https://theafricanboss.com/schedule?utm_source=recommendedmovies&amp;utm_medium=referral&amp;utm_campaign=site_promo&amp;utm_content=about_page" target="_blank" rel="noopener">TheAfricanBoss</a>.
             We design and develop business websites, eCommerce platforms, web applications, mobile apps and
-            integrations. Like this website? Book a call and let's build yours.
+            integrations. Need a website? Book a call and let's build yours.
         </p>
 
         <h2>Contact</h2>
