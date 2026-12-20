@@ -60,18 +60,17 @@ Then open `http://localhost:8090`. Without `router.php`, title pages such as `/m
 2. Check the server runs PHP 8.x (7.4 at least) with `curl`, `mbstring`, `iconv` and `zlib`.
 3. Put `.env` (with `TMDB_API_KEY`) one level above the web root, and make sure PHP can create and write the `storage` folder next to it.
 4. Upload the `client` folder as the web root, without `.git` or the ignored logo drafts, then run `composer install --no-dev` (or upload `vendor/`).
-5. If page markup changed since the last deploy, raise `PAGE_CACHE_VERSION` in `inc/functions.php` (see [Caching](#caching)).
 
 **Right after uploading**
 
-6. Purge the CDN and server caches, so they stop serving old pages.
-7. Check that:
+5. Purge the CDN and server caches, so they stop serving old pages.
+6. Check that:
     - `/`, `/movie/27205-inception`, `/search.php?t=movie&n=Fast+%26+Furious` and `/sitemap.xml` load.
     - Project files and unknown addresses show the "Page not found" page.
     - `http://` and `www.` addresses redirect to `https://recommendedmovies.org`.
     - The whole site returning a 500 error means the host does not allow `Options` in `.htaccess`: delete the `Options -Indexes` line.
-8. Submit `sitemap.xml` in Google Search Console and Bing Webmaster Tools. Run one title page through Google's Rich Results Test and the Facebook Sharing Debugger.
-9. In GA4 and GTM: set up site search, the `share` event and the promotion events (see [Analytics](#analytics)). In GTM Preview, check both banner modes: with your system time zone set to a European one (for example Europe/Paris), the Accept / Decline banner shows, and no `_ga` cookie is set until you accept. With a non-European time zone, the implied-consent notice shows once and stays closed after you close it. Also check that the promo bar and floating button link to the booking page.
+7. Submit `sitemap.xml` in Google Search Console and Bing Webmaster Tools. Run one title page through Google's Rich Results Test and the Facebook Sharing Debugger.
+8. In GA4 and GTM: set up site search, the `share` event and the promotion events (see [Analytics](#analytics)). In GTM Preview, check both banner modes: with your system time zone set to a European one (for example Europe/Paris), the Accept / Decline banner shows, and no `_ga` cookie is set until you accept. With a non-European time zone, the implied-consent notice shows once and stays closed after you close it. Also check that the promo bar and floating button link to the booking page.
 
 **Ongoing**
 
@@ -126,7 +125,7 @@ Missing pages show `404.php`. Error pages are never cached.
 
 - **Results pages** are saved after they are first built, and repeat visits get the saved copy. Searching by name shares the title's page. If TMDB is unavailable, an older copy is served when there is one.
 - **Shared lists** (home page, sitemap, genres) are cached separately.
-- **After changing page markup, raise `PAGE_CACHE_VERSION`** in `inc/functions.php`, so stored pages are rebuilt. Then purge the CDN and server caches, which can otherwise keep old pages for hours.
+- **Design changes** appear on a saved page when it is next rebuilt, up to 7 days after it was saved. Until then it keeps its old markup.
 - **HTTP caching.** Pages send `Cache-Control` headers for browsers and CDNs.
 - **Stylesheet.** Pages link `app.css?v=<file modification time>`, so editing the stylesheet changes its URL and browsers fetch the new one on their next page view. That is why `.htaccess` can let browsers keep CSS for 30 days.
 - **Crawlers.** `robots.txt` sets what each group of crawlers may visit and how fast. Search engines and AI search bots may index the whole site.
@@ -173,7 +172,7 @@ Every page that uses `inc/header.php` and `inc/footer.php` carries two promotion
 
 Every link to the booking page carries `utm_source=recommendedmovies&utm_medium=referral&utm_campaign=site_promo`, with `utm_content` set to `announcement_bar`, `floating_button`, `footer` or `about_page`.
 
-Styles are in section 15 of `assets/app.css`. Error pages built by `echo_error()` do not show either promotion. After changing either one, raise `PAGE_CACHE_VERSION` and purge the CDN and server caches, so cached results pages pick up the new markup.
+Styles are in section 15 of `assets/app.css`. Error pages built by `echo_error()` do not show either promotion. Saved results pages pick up a change when they are next rebuilt.
 
 ## Contributing
 

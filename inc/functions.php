@@ -40,8 +40,6 @@ define('PAGE_CACHE_RETRY', 600); // 10 minutes before retrying a page TMDB faile
 define('PAGE_CACHE_MISSING_TTL', 86400); // 1 day for "no such title"
 define('PAGE_CACHE_MAX_FILES', 10000);
 define('PAGE_CACHE_MAX_AGE', 2592000); // 30 days; expired copies are the fallback when busy
-// Raise this after changing page markup, so stored pages are rebuilt.
-define('PAGE_CACHE_VERSION', 1);
 define('PAGE_CDN_TTL', 43200); // 12 hours a CDN or server cache may keep its own copy
 
 // Pages being built at once, across all visitors.
@@ -274,11 +272,10 @@ function page_cache_get($key) {
 }
 
 function page_cache_fresh($entry) {
-    return $entry && ($entry['version'] ?? null) === PAGE_CACHE_VERSION && time() < ($entry['expires'] ?? 0);
+    return $entry && time() < ($entry['expires'] ?? 0);
 }
 
 function page_cache_set($key, array $entry, $ttl) {
-    $entry['version'] = PAGE_CACHE_VERSION;
     $entry['expires'] = time() + $ttl;
     $json = json_encode($entry, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if ($json === false) return;
