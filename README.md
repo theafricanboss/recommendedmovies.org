@@ -17,7 +17,7 @@ Designed and developed by [TheAfricanBoss](https://theafricanboss.com), which al
 
 ## Requirements
 
-- PHP 7.4 or later (developed on PHP 8.0) with the `curl`, `mbstring` and `iconv` extensions
+- PHP 7.4 or later (developed on PHP 8.0) with the `curl`, `mbstring`, `iconv` and `zlib` extensions
 - [Composer](https://getcomposer.org/)
 - A [TMDB API key](https://www.themoviedb.org/settings/api)
 - Apache with `mod_rewrite` and `.htaccess` enabled (`AllowOverride All`) in production
@@ -30,7 +30,9 @@ The `client` folder is the web root. The `.env` file and the cache folder sit on
 recommended-movies/
 ├── .env                  # TMDB_API_KEY=...
 ├── storage/              # created automatically
-│   ├── tmdb-cache/       # TMDB responses and rendered pages
+│   ├── page-cache/       # rendered pages, one file per title
+│   ├── tmdb-cache/       # shared TMDB lists (home page, sitemap, genres)
+│   ├── locks/            # limits on simultaneous page builds
 │   └── presence.json     # live visitor count
 └── client/               # web root (this repository)
 ```
@@ -59,10 +61,10 @@ Then open `http://localhost:8090`. Without `router.php`, title pages such as `/m
 **Before uploading**
 
 1. Back up the live site, including any existing `.htaccess`. If the server already has one (for example from cPanel), merge these rules into it instead of overwriting it.
-2. Check the server runs PHP 8.x (7.4 at least) with `curl`, `mbstring` and `iconv`.
+2. Check the server runs PHP 8.x (7.4 at least) with `curl`, `mbstring`, `iconv` and `zlib`.
 3. Put `.env` (with `TMDB_API_KEY`) one level above the web root, and make sure PHP can create and write the `storage` folder next to it.
 4. Upload the `client` folder as the web root, without `.git` or the ignored logo drafts, then run `composer install --no-dev` (or upload `vendor/`).
-5. If page markup changed since the last deploy, delete the `storage/tmdb-cache` folder on the server (see [Caching](#caching-and-crawler-load)).
+5. If page markup changed since the last deploy, raise `PAGE_CACHE_VERSION` in `inc/functions.php` (see [Caching](#caching-and-crawler-load)).
 
 **Right after uploading**
 
@@ -130,20 +132,27 @@ PHP errors are logged, not shown to visitors, unless the site runs on `localhost
 
 ## Caching and crawler load
 
-- **TMDB responses** are cached as JSON files in `../storage/tmdb-cache`. Each response type has its own lifetime, from 1 hour to 7 days. The folder is capped at 12,000 files and pruned automatically.
-- **Results pages** are saved fully rendered for 12 hours (`PAGE_CACHE_TTL`). A repeat request costs one file read instead of a dozen TMDB calls.
-- **After changing page markup, clear the cache by hand.** Rendered results pages are stored on the server, not on the CDN, so purging the CDN alone is not enough: it fetches the old pages again from the server. Delete the `storage/tmdb-cache` folder (next to `.env`), then purge the CDN. File names in that folder are hashed, so rendered pages cannot be picked out from TMDB responses. Deleting the whole folder is safe: it is recreated automatically, at the cost of fresh TMDB calls. Otherwise old pages are served for up to 12 hours.
+An uncached results page needs roughly 20 to 50 TMDB calls, and every page links to about 60 more titles, so a crawler can always find uncached pages. These limits keep that from exhausting the hosting plan, whose process and disk limits are shared by every site on it:
+
+- **One file per title.** A finished page is saved gzipped in `../storage/page-cache` for 7 days (`PAGE_CACHE_TTL`). The TMDB responses behind it are not stored. A typed search adds one tiny file that remembers which title it meant, then shares that title's page. "No such title" answers are remembered for 1 day. The folder is capped at 10,000 files.
+- **At most 6 pages are built at once** (`MAX_PAGE_BUILDS`), and only one request builds a given title. Other requests get an expired copy if there is one, otherwise a `503` "try again shortly" page with `Retry-After: 120`. Locks are empty files in `../storage/locks`.
+- **When TMDB fails**, an older copy is served if there is one. A page built from incomplete answers is kept for 10 minutes only (`PAGE_CACHE_RETRY`), so an outage does not cause a rebuild on every visit.
+- **Shared connections.** A title's own data is fetched in one merged call. The rest share up to 4 connections (`TMDB_MAX_CONNECTIONS`) over HTTP/2.
+- **Shared lists** (home page, sitemap, genres) are cached in `../storage/tmdb-cache`, capped at 1,000 files.
+- **Cleanup** runs at most once an hour per folder, after the response is sent, and deletes at most 2,000 files per run.
+- **After changing page markup, raise `PAGE_CACHE_VERSION`** in `inc/functions.php`. Stored pages are then rebuilt as they are visited, and the old ones stay available as a fallback. Then purge the CDN and the LiteSpeed cache, which can otherwise keep old pages for up to 12 hours.
+- **LiteSpeed cache.** On LiteSpeed hosts, `CacheLookup on` in `.htaccess` plus the `X-LiteSpeed-Cache-Control` header let the server answer repeat visits without starting PHP. A working setup shows `X-LiteSpeed-Cache: hit` on the second request. Each cached page is a file that counts towards the inode limit.
 - **HTTP caching.** Pages send `Cache-Control` headers so a CDN can serve them without reaching PHP. Results pages are kept 5 minutes in the browser and 12 hours on the CDN; the home page 10 minutes and 6 hours.
 - **Stylesheet.** Pages link `app.css?v=<file modification time>`, so editing the stylesheet changes its URL and browsers fetch the new one on their next page view. That is why `.htaccess` can let browsers keep CSS for 30 days.
 - **Cloudflare.** If the site is behind Cloudflare, add a Cache Rule to cache `/`, `/movie/*`, `/tv/*`, `/search.php` and the text pages, using the origin's cache headers. A rate limiting rule on the results pages also helps against bots that ignore `robots.txt`.
-- **Crawlers.** `robots.txt` lets search engines and AI search bots index everything. AI training bots get a 60-second crawl delay and are kept off results pages. Bytespider is blocked.
+- **Crawlers.** `robots.txt` lets search engines and AI search bots index everything. AI training bots get a 60-second crawl delay and are kept off results pages. Bytespider is blocked, in `robots.txt` and with a 403 in `.htaccess`. To block another crawler that ignores `robots.txt`, add its name to that `.htaccess` rule.
 
 ## Live visitor badge
 
 The badge at the bottom left reads "{n} live users". It needs no database.
 
 - **What it counts:** visitors that pinged `presence.php` in the last 30 minutes. Every ping counts, bots included, but each visitor counts once however many pages they open. It shows recent activity, not only people on the site at this second.
-- **Pings:** each page pings on load, then every 5 minutes while its tab is visible (`inc/footer.php`). Each reply carries the current count, so the number updates without a reload, up to 5 minutes behind. This works on cached pages too. Bots that do not run JavaScript never ping, so they are not counted.
+- **Pings:** each visitor's browser pings at most once every 5 minutes, however many pages or tabs are open, and only while a tab is visible (`inc/footer.php`). The last count and ping time are kept in local storage (`rm-live`). If another ping is being saved at that moment, the server answers `{"busy": true}` instead of waiting. Each reply carries the current count, so the number updates without a reload, up to 5 minutes behind. This works on cached pages too. Bots that do not run JavaScript never ping, so they are not counted.
 - **Minimum:** below 5 visitors the server answers `{"count": null}` and the badge stays hidden.
 - **Telling visitors apart:** a keyed hash of IP address and browser name, with a key replaced daily. People on one network with identical browsers count as one.
 - **Storage:** `../storage/presence.json`, outside the web root and this repository. It holds no IP addresses. Deleting it only resets the count.
@@ -182,7 +191,7 @@ Every page that uses `inc/header.php` and `inc/footer.php` carries two promotion
 
 Every link to the booking page carries `utm_source=recommendedmovies&utm_medium=referral&utm_campaign=site_promo`, with `utm_content` set to `announcement_bar`, `floating_button`, `footer` or `about_page`.
 
-Styles are in section 15 of `assets/app.css`. Error pages built by `echo_error()` do not show either promotion. After changing either one, delete `storage/tmdb-cache` on the server and purge the CDN, so cached results pages pick up the new markup.
+Styles are in section 15 of `assets/app.css`. Error pages built by `echo_error()` do not show either promotion. After changing either one, raise `PAGE_CACHE_VERSION` and purge the CDN and LiteSpeed cache, so cached results pages pick up the new markup.
 
 ## Contributing
 

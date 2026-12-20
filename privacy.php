@@ -65,8 +65,9 @@ include './inc/header.php';
                 automated ones such as search engine bots, the site has seen in the last 30 minutes. It stays hidden
                 when there are fewer than 5. To count each visitor once, our server turns your IP address and browser
                 name into a scrambled code, using a secret key that is replaced about once a day, and stores that code
-                with the time you were last seen. The count itself does not store your IP address, sets no cookies,
-                saves nothing on your device and is not shared with anyone. Our legal basis is our legitimate
+                with the time you were last seen. The count itself does not store your IP address, sets no cookies
+                and is not shared with anyone. Your browser's local storage keeps the latest count and the time it was
+                fetched, so it is not requested again on every page. Our legal basis is our legitimate
                 interest in showing how active the site is.
             </li>
             <li>

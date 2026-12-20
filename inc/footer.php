@@ -281,24 +281,41 @@
             });
         }
 
-        // Live visitor badge: ping on load, then every 5 minutes while the tab
-        // is visible. The server counts visitors over the last 30 minutes and
-        // answers null when there are too few to show (see presence.php).
+        // Live visitor badge: one ping per visitor every 5 minutes, however
+        // many pages or tabs they open. The last ping time and count are kept
+        // in local storage, so other pages show the number without asking the
+        // server. It counts visitors over the last 30 minutes and answers null
+        // when there are too few to show (see presence.php).
         var badge = document.querySelector('[data-live-badge]');
         if (badge && window.fetch) {
             var pingEvery = 5 * 60 * 1000;
-            var lastPing = 0;
+            var live = { at: 0, count: null };
+            var readLive = function () {
+                try {
+                    var saved = JSON.parse(localStorage.getItem('rm-live'));
+                    if (saved && typeof saved.at === 'number' && saved.at <= Date.now()) live = saved;
+                } catch (e) {}
+            };
+            var saveLive = function () {
+                try { localStorage.setItem('rm-live', JSON.stringify(live)); } catch (e) {}
+            };
+            var showLive = function () {
+                var show = typeof live.count === 'number';
+                if (show) badge.querySelector('[data-live-count]').textContent = live.count.toLocaleString('en-US');
+                badge.hidden = !show;
+            };
             var ping = function () {
-                if (document.hidden || Date.now() - lastPing < pingEvery) return;
-                lastPing = Date.now();
+                if (document.hidden) return;
+                readLive();
+                if (Date.now() - live.at < pingEvery) { showLive(); return; }
+                live.at = Date.now();
+                saveLive();
                 fetch('/presence.php', { method: 'POST', cache: 'no-store' })
                     .then(function (response) { return response.ok ? response.json() : {}; })
                     .then(function (data) {
-                        var show = typeof data.count === 'number';
-                        if (show) {
-                            badge.querySelector('[data-live-count]').textContent = data.count.toLocaleString('en-US');
-                        }
-                        badge.hidden = !show;
+                        if (!data.busy) live.count = typeof data.count === 'number' ? data.count : null;
+                        saveLive();
+                        showLive();
                     })
                     .catch(function () { badge.hidden = true; });
             };

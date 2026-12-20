@@ -47,6 +47,7 @@ $page_jsonld = [
 // If TMDB returned nothing (an outage), the empty page is not cached.
 $home_has_lists = !empty($home['popular_movies']) || !empty($home['popular_shows']);
 header($home_has_lists ? 'Cache-Control: public, max-age=600, s-maxage=21600' : 'Cache-Control: no-store');
+header('X-LiteSpeed-Cache-Control: ' . ($home_has_lists ? 'public,max-age=21600' : 'no-cache'));
 include './inc/header.php';
 ?>
 <style>

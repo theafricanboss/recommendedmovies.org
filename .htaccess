@@ -15,6 +15,13 @@ ErrorDocument 404 /404.php
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # --- Abusive crawlers: refused here, so they never start PHP ----------
+    # robots.txt stays readable so they can learn they are not welcome. To
+    # block another one, add it to the list: (Bytespider|OtherBot). Never add
+    # Googlebot or Bingbot.
+    RewriteCond %{HTTP_USER_AGENT} (Bytespider) [NC]
+    RewriteRule !^robots\.txt$ - [F,L]
+
     # --- One canonical origin: https://recommendedmovies.org -------------
     # www -> bare domain
     RewriteCond %{HTTP_HOST} ^www\.(.+)$ [NC]
@@ -54,6 +61,13 @@ RedirectMatch 404 "^/\.(?!well-known(/|$))"
 RedirectMatch 404 "^/(vendor|inc)(/|$)"
 RedirectMatch 404 "^/(composer\.(json|lock)|README\.md|router\.php)$"
 RedirectMatch 404 "^/assets/(cgptlogo|cgptlogo-flat|oailogo)\.png$"
+
+# --- LiteSpeed page cache -----------------------------------------------
+# Lets LiteSpeed answer from its own cache without starting PHP. Pages opt in
+# with an X-LiteSpeed-Cache-Control header; everything else is left alone.
+<IfModule LiteSpeed>
+    CacheLookup on
+</IfModule>
 
 # --- Security headers ---------------------------------------------------
 <IfModule mod_headers.c>

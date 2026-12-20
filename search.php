@@ -1,63 +1,143 @@
 <?php
 require './inc/functions.php';
 
-$id = isset($_GET['id']) ? secure_input($_GET['id']) : null;
+// A TMDB id is a number; anything else would end up inside the TMDB address.
+$id = isset($_GET['id']) && is_string($_GET['id']) ? (int) $_GET['id'] : 0;
 // The title goes to TMDB as typed: HTML-escaping it here turned "Fast & Furious"
 // into "Fast &amp; Furious" and found nothing. Every place it is printed
 // escapes it (echo_error, header search box), so it is left raw.
 $name = isset($_GET['n']) && is_string($_GET['n']) ? mb_substr(trim($_GET['n']), 0, 120) : null;
 $type = isset($_GET['t']) ? secure_input($_GET['t']) : null;
 
-if (!(($type && $id) || ($type && $name))) {
+if (($type !== 'movie' && $type !== 'tv') || (!$id && ($name === null || $name === ''))) {
     echo_error("Add a title to search for, and pick whether it's a movie or a TV show.", 400);
 }
 
-// Pages looked up by id live at one clean URL: /movie/27205-inception. Old
-// /search.php?t=…&id=… links and mistyped slugs get a permanent redirect.
-// Typed searches (?n=…) are left alone so GA4 site search keeps seeing them.
-if ($id && !$name && ($type === 'movie' || $type === 'tv')) {
-    // Same endpoint and lifetime the recommendations engine uses, so this is
-    // a cache read, not an extra TMDB call.
-    $detail = tmdb_fetch(($type === 'tv' ? '/tv/' : '/movie/') . (int) $id, 86400);
-    if ($detail) {
-        $expected_path = title_path($type, $detail['id'] ?? $id, tmdb_title($detail));
-        $request_path = rawurldecode(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '');
-        if ($request_path !== $expected_path) {
-            // Carry over anything else in the query (utm_*, gclid, fbclid…)
-            // so campaign attribution in GA4 survives the redirect.
-            $extra = $_GET;
-            unset($extra['t'], $extra['id']);
-            $query = $extra ? '?' . http_build_query($extra) : '';
-            header('Location: ' . $expected_path . $query, true, 301);
-            exit;
-        }
-    }
+function title_not_found($type, $label) {
+    echo_error("We couldn't find a" . ($type === 'tv' ? ' show' : ' movie') . " matching \"" . $label . "\".", 404);
 }
 
-// Browsers keep the page 5 minutes (so a deploy shows up quickly); a CDN
-// keeps it for PAGE_CACHE_TTL. Either way repeat
-// visits and repeat crawls never reach PHP at all.
-header('Cache-Control: public, max-age=300, s-maxage=' . PAGE_CACHE_TTL);
+/**
+ * Browsers keep the page 5 minutes (so a deploy shows up quickly); a CDN and
+ * LiteSpeed (see .htaccess) keep it for PAGE_CDN_TTL. Either way repeat visits
+ * and repeat crawls never reach PHP at all.
+ */
+function page_cache_headers($expires) {
+    // Never longer than our own copy is good for: one kept for a few minutes
+    // during a TMDB outage must not sit in a CDN for hours.
+    $ttl = max(0, min(PAGE_CDN_TTL, $expires - time()));
+    header('Cache-Control: public, max-age=' . min(300, $ttl) . ', s-maxage=' . $ttl);
+    header('X-LiteSpeed-Cache-Control: public,max-age=' . $ttl);
+}
 
-// Serve a previously rendered copy when there is one. Keyed on the request
-// (by id when given, else the lower-cased title) so it is checked before any
-// TMDB work happens.
-$page_cache_key = 'page:' . $type . ':' . ($id ? 'id:' . $id : 'n:' . mb_strtolower($name));
-$page_cached = tmdb_cache_get($page_cache_key, PAGE_CACHE_TTL);
-if ($page_cached !== null && isset($page_cached['html'])) {
-    header('X-Page-Cache: HIT');
-    echo $page_cached['html'];
+/** Send a stored page. $state is HIT, or STALE for an expired copy. */
+function serve_stored_page($page, $state) {
+    if ($state === 'HIT') {
+        page_cache_headers($page['expires']);
+    } else {
+        // Short, so the rebuilt page replaces it soon.
+        header('Cache-Control: public, max-age=60');
+        header('X-LiteSpeed-Cache-Control: public,max-age=300');
+    }
+    header('X-Page-Cache: ' . $state);
+    echo $page['html'];
     exit;
 }
-header('X-Page-Cache: MISS');
 
-$results = get_recommendations_page($type, $id, $name, "US");
-
-if (!is_array($results)) {
-    echo_error("We couldn't find a" . ($type === 'tv' ? ' show' : ' movie') . " matching \"" . ($name ?: $id) . "\".", 404);
+/** No room or no data to build the page now: an old copy, else "try again". */
+function serve_fallback($page) {
+    if (isset($page['html'])) serve_stored_page($page, 'STALE');
+    header('Retry-After: 120');
+    echo_error("We can't build this list right now. Please try again in a minute or two.", 503, "We're a little busy", 'Try again shortly');
 }
 
-// Only successful pages reach this point, so only they get stored.
+/**
+ * Pages looked up by id live at one clean URL: /movie/27205-inception. Old
+ * /search.php?t=…&id=… links and mistyped slugs get a permanent redirect.
+ */
+function redirect_to_clean_url($expected_path) {
+    $request_path = rawurldecode(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '');
+    if ($request_path === $expected_path) return;
+    // Carry over anything else in the query (utm_*, gclid, fbclid…)
+    // so campaign attribution in GA4 survives the redirect.
+    $extra = $_GET;
+    unset($extra['t'], $extra['id']);
+    $query = $extra ? '?' . http_build_query($extra) : '';
+    header('Location: ' . $expected_path . $query, true, 301);
+    exit;
+}
+
+// Typed searches (?n=…) are not redirected, so GA4 site search keeps seeing them.
+$wants_clean_url = $id && !$name;
+$label = $name ?: $id;
+
+// --- 1. A stored copy, before any TMDB work. There is one file per title,
+// however it was reached: a typed title is first turned into an id, and that
+// answer is remembered too. ------------------------------------------------
+$name_key = "name:$type:" . mb_strtolower((string) $name);
+if (!$id) {
+    $known = page_cache_get($name_key);
+    if (page_cache_fresh($known)) {
+        if (!empty($known['missing'])) title_not_found($type, $label);
+        $id = (int) ($known['id'] ?? 0);
+    }
+}
+$page = $id ? page_cache_get("page:$type:$id") : null;
+if ($wants_clean_url && isset($page['path'])) redirect_to_clean_url($page['path']);
+if (page_cache_fresh($page)) {
+    if (!empty($page['missing'])) title_not_found($type, $label);
+    serve_stored_page($page, 'HIT');
+}
+
+// --- 2. Build it, if there is room. ---------------------------------------
+$slot = acquire_build_slot();
+if (!$slot) serve_fallback($page);
+
+if (!$id) {
+    $id = find_title_id($type, $name);
+    if (!$id) {
+        if (tmdb_had_failure()) serve_fallback(null);
+        page_cache_set($name_key, ['missing' => true], PAGE_CACHE_MISSING_TTL);
+        title_not_found($type, $label);
+    }
+    page_cache_set($name_key, ['id' => $id], PAGE_CACHE_TTL);
+}
+
+$page_key = "page:$type:$id";
+$title_lock = acquire_title_lock($type, $id);
+// Looked up again: the id may only just be known, or another visitor may have
+// finished this page a moment ago.
+$page = page_cache_get($page_key);
+if (page_cache_fresh($page) && isset($page['html'])) {
+    if ($wants_clean_url) redirect_to_clean_url($page['path']);
+    serve_stored_page($page, 'HIT');
+}
+if (!$title_lock) serve_fallback($page);
+
+$subject = tmdb_title_bundle($type, $id);
+if (!$subject && !tmdb_had_failure()) {
+    page_cache_set($page_key, ['missing' => true], PAGE_CACHE_MISSING_TTL);
+    title_not_found($type, $label);
+}
+if ($subject && $wants_clean_url) redirect_to_clean_url(title_path($type, $id, tmdb_title($subject)));
+$results = $subject ? get_recommendations_page($type, $subject, 'US') : null;
+
+$complete = !tmdb_had_failure();
+if (!$complete && isset($page['html'])) {
+    // A full older page beats a partial new one. Keep it for a few minutes
+    // more, so a TMDB outage does not mean a rebuild attempt on every visit.
+    page_cache_set($page_key, ['html' => $page['html'], 'path' => $page['path']], PAGE_CACHE_RETRY);
+    serve_stored_page($page, 'STALE');
+}
+if (!is_array($results)) serve_fallback(null);
+
+if ($complete) {
+    page_cache_headers(time() + PAGE_CACHE_TTL);
+} else {
+    header('Cache-Control: no-store');
+    header('X-LiteSpeed-Cache-Control: no-cache');
+}
+header('X-Page-Cache: MISS');
 ob_start();
 
 require './inc/listing.php';
@@ -233,5 +313,14 @@ include './inc/header.php';
 
 <?php include './inc/footer.php'; ?>
 <?php
-$page_html = ob_get_flush();
-tmdb_cache_set($page_cache_key, ['html' => $page_html]);
+$page_html = ob_get_clean();
+// An incomplete page is kept only briefly: long enough to stop every visit
+// from repeating the work while TMDB is struggling.
+page_cache_set($page_key, [
+    'html' => $page_html,
+    'path' => title_path($type, $results['id'], $results['name']),
+], $complete ? PAGE_CACHE_TTL : PAGE_CACHE_RETRY);
+// Free the slot before sending, so a slow visitor does not hold it.
+release_lock($title_lock);
+release_lock($slot);
+echo $page_html;

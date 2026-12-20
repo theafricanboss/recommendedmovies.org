@@ -19,12 +19,12 @@ Disallow: /tv/
 User-agent: OAI-SearchBot
 User-agent: DuckAssistBot
 User-agent: PerplexityBot
+User-agent: meta-webindexer
 Crawl-delay: 10
 Allow: /
 
 # Meta link previews (Facebook, WhatsApp, Instagram): needed so shared
 # results pages show a preview card.
-User-agent: meta-webindexer
 User-agent: facebookexternalhit
 Crawl-delay: 5
 Allow: /

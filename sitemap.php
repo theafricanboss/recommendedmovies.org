@@ -44,11 +44,13 @@ if (!$urls) {
     http_response_code(503);
     header('Retry-After: 3600');
     header('Cache-Control: no-store');
+    header('X-LiteSpeed-Cache-Control: no-cache');
     exit;
 }
 
 header('Content-Type: application/xml; charset=utf-8');
 header('Cache-Control: public, max-age=3600, s-maxage=21600');
+header('X-LiteSpeed-Cache-Control: public,max-age=21600');
 
 echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
 ?>

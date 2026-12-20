@@ -20,29 +20,39 @@ define('TMDB_URL', "https://api.themoviedb.org/3");
 // API; it 301-redirects to this exact host, so using it directly saves a round
 // trip and matches https://developer.themoviedb.org/docs/image-basics.
 define('TMDB_IMG', "https://image.tmdb.org/t/p");
-// A directory of our own next to .env, not the system's shared /tmp.
+// Directories of our own next to .env, not the system's shared /tmp.
 // On CloudLinux/CageFS shared hosting, sys_get_temp_dir() resolves to a
-// jailed, quota-limited /tmp (surfaced to the account owner as something
-// like /home/.cagefs/tmp/...), and this cache — one small JSON file per
-// distinct TMDB request, with no cap — can accumulate tens of thousands of
-// files over real traffic. That's an inode-quota trip on shared hosting, not
-// a disk-space one, and it will keep recurring wherever /tmp is quota-limited
-// regardless of file size. Living beside .env keeps it outside any such jail,
-// outside the web root (same directory .env already proves is unservable),
-// and easy for the account owner to find and clear by hand if ever needed.
-define('TMDB_CACHE_DIR', dirname(__DIR__, 2) . '/storage/tmdb-cache');
-define('TMDB_CACHE_MAX_FILES', 12000); // hard cap: bounds inode usage regardless of traffic
-define('TMDB_CACHE_MAX_AGE', 777600); // 9 days — past every TTL used in this file (max 7d), so always safe to sweep
-define('TMDB_TIMEOUT', 10); // seconds allowed per TMDB request
+// jailed, quota-limited /tmp, where a cache trips the account's inode quota.
+// Living beside .env keeps these outside any such jail, outside the web root,
+// and easy for the account owner to find and clear by hand.
+define('STORAGE_DIR', dirname(__DIR__, 2) . '/storage');
+define('TMDB_CACHE_DIR', STORAGE_DIR . '/tmdb-cache'); // shared lists only
+define('TMDB_CACHE_MAX_FILES', 1000); // hard cap: bounds inode usage regardless of traffic
+define('TMDB_CACHE_MAX_AGE', 777600); // 9 days: past every lifetime used in this file
+define('TMDB_TIMEOUT', 10); // seconds allowed per TMDB request, queueing included
+define('TMDB_CONNECT_TIMEOUT', 3); // seconds allowed to open a connection
+define('TMDB_MAX_CONNECTIONS', 4); // per PHP process; requests share these
 // Fixed origin for canonical URLs. Never build these from the Host header:
 // pages are cached, so a spoofed Host would be stored and served to everyone.
 define('SITE_URL', 'https://recommendedmovies.org');
-// How long a fully rendered results page is reused before being rebuilt.
-// Crawlers re-requesting the same title then cost one file read, not a
-// dozen TMDB lookups and the ranking work.
-// After a markup change, clear ../storage/tmdb-cache (and purge the CDN),
-// or old rendered pages keep being served until this expires.
-define('PAGE_CACHE_TTL', 43200); // 12 hours
+// Rendered results pages: one gzipped file per title, the only thing a page
+// leaves on disk. Storing the 40-odd TMDB responses behind each page is what
+// exhausted the host's disk operations (IOPS) limit.
+define('PAGE_CACHE_DIR', STORAGE_DIR . '/page-cache');
+define('PAGE_CACHE_TTL', 604800); // 7 days until a page is rebuilt
+define('PAGE_CACHE_RETRY', 600); // 10 minutes before retrying a page TMDB failed on
+define('PAGE_CACHE_MISSING_TTL', 86400); // 1 day for "no such title"
+define('PAGE_CACHE_MAX_FILES', 10000);
+define('PAGE_CACHE_MAX_AGE', 2592000); // 30 days; expired copies are the fallback when busy
+// Raise this after changing page markup, so stored pages are rebuilt.
+define('PAGE_CACHE_VERSION', 1);
+define('PAGE_CDN_TTL', 43200); // 12 hours a CDN or LiteSpeed may keep its own copy
+
+// Uncached pages being built at once, across all visitors. The hosting plan's
+// process limit is shared by every site on it; this keeps a crawler from
+// using it up here.
+define('MAX_PAGE_BUILDS', 6);
+define('LOCK_DIR', STORAGE_DIR . '/locks');
 
 /**
  * URL-safe slug from a title: "Spider-Man: No Way Home" -> "spider-man-no-way-home".
@@ -146,6 +156,7 @@ function echo_error($text, $status = 404, $heading = "We couldn't build that lis
     // from a brief TMDB outage, and a CDN must not keep serving it for hours.
     if (!headers_sent()) {
         header('Cache-Control: no-store');
+        header('X-LiteSpeed-Cache-Control: no-cache');
         header_remove('X-Page-Cache');
     }
     $message = htmlspecialchars($text);
@@ -204,21 +215,35 @@ function secure_input($text) {
 //  - applies a connect/total timeout instead of relying on PHP defaults
 //  - short-circuits on non-2xx / malformed responses instead of letting a
 //    bad TMDB response crash the page (count() on null, etc.)
-//  - caches responses to disk so repeat page loads for the same title, and
-//    slow-changing lists like "popular"/"top rated", don't hit the network
+//  - caches slow-changing shared lists ("popular", "top rated", genres) to
+//    disk. Calls made for one results page pass a lifetime of 0, which stores
+//    nothing: that page is cached whole, as a single file (see page_cache_set)
 //  - can fire several requests concurrently via curl_multi, which is the
 //    main latency win: the old code fetched each cast member's credits one
 //    request at a time (fully sequential round trips).
 // ---------------------------------------------------------------------------
 
-function tmdb_cache_path($key) {
-    if (!is_dir(TMDB_CACHE_DIR)) {
-        @mkdir(TMDB_CACHE_DIR, 0777, true);
+/** Create a storage directory on first use and return it. */
+function storage_dir($dir) {
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
         // Belt-and-braces: the directory lives outside the web root already,
         // but a misconfigured host could still map a URL onto it directly.
-        @file_put_contents(TMDB_CACHE_DIR . '/.htaccess', "Require all denied\n");
+        @file_put_contents($dir . '/.htaccess', "Require all denied\n");
     }
-    return TMDB_CACHE_DIR . '/' . md5($key) . '.json';
+    return $dir;
+}
+
+/** Write a file whole, so no reader ever sees half of it. */
+function write_atomic($path, $contents) {
+    $tmp = $path . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, $contents) !== strlen($contents) || !@rename($tmp, $path)) {
+        @unlink($tmp);
+    }
+}
+
+function tmdb_cache_path($key) {
+    return storage_dir(TMDB_CACHE_DIR) . '/' . md5($key) . '.json';
 }
 
 function tmdb_cache_get($key, $ttl) {
@@ -232,46 +257,122 @@ function tmdb_cache_get($key, $ttl) {
 }
 
 function tmdb_cache_set($key, $data) {
-    @file_put_contents(tmdb_cache_path($key), json_encode($data));
-    // Only runs on a cache miss (a network request just happened anyway) and
-    // only occasionally even then, so the directory scan below never sits on
-    // the hot, fully-cached path — but it runs often enough that the file
-    // count stays bounded under real traffic instead of growing forever.
-    if (mt_rand(1, 50) === 1) tmdb_cache_gc();
+    write_atomic(tmdb_cache_path($key), json_encode($data));
+    cache_gc_later(TMDB_CACHE_DIR, TMDB_CACHE_MAX_FILES, TMDB_CACHE_MAX_AGE);
+}
+
+// --- Rendered pages ---------------------------------------------------------
+// An entry is one of:
+//   ['html' => …, 'path' => clean URL]   a page, keyed page:{type}:{id}
+//   ['id' => …]                          a typed search, keyed name:{type}:{title}
+//   ['missing' => true]                  TMDB has no such title
+
+function page_cache_path($key) {
+    return storage_dir(PAGE_CACHE_DIR) . '/' . md5($key) . '.gz';
+}
+
+/** The stored entry, even when expired (check page_cache_fresh), or null. */
+function page_cache_get($key) {
+    $raw = @file_get_contents(page_cache_path($key));
+    $raw = $raw ? @gzdecode($raw) : false;
+    $entry = $raw ? json_decode($raw, true) : null;
+    return is_array($entry) ? $entry : null;
+}
+
+function page_cache_fresh($entry) {
+    return $entry && ($entry['version'] ?? null) === PAGE_CACHE_VERSION && time() < ($entry['expires'] ?? 0);
+}
+
+function page_cache_set($key, array $entry, $ttl) {
+    $entry['version'] = PAGE_CACHE_VERSION;
+    $entry['expires'] = time() + $ttl;
+    $json = json_encode($entry, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if ($json === false) return;
+    write_atomic(page_cache_path($key), gzencode($json, 6));
+    cache_gc_later(PAGE_CACHE_DIR, PAGE_CACHE_MAX_FILES, PAGE_CACHE_MAX_AGE);
+}
+
+// --- Limiting simultaneous page builds --------------------------------------
+
+/** Take a lock without waiting. Returns the handle, or false when it is held. */
+function try_lock($name) {
+    $handle = @fopen(storage_dir(LOCK_DIR) . '/' . $name . '.lock', 'c');
+    // Unwritable storage must not take the whole site down: carry on unlocked.
+    if (!$handle) return true;
+    if (flock($handle, LOCK_EX | LOCK_NB)) return $handle;
+    fclose($handle);
+    return false;
+}
+
+/** One of the MAX_PAGE_BUILDS slots, or false when all are busy. */
+function acquire_build_slot() {
+    for ($i = 1; $i <= MAX_PAGE_BUILDS; $i++) {
+        $lock = try_lock("build-$i");
+        if ($lock) return $lock;
+    }
+    return false;
 }
 
 /**
- * Keep the cache directory's file count bounded. Two passes: first drop
- * anything past TMDB_CACHE_MAX_AGE (always safe — every real TTL in this file
- * is shorter), then if still over the cap, drop the oldest files until back
- * under it. This is what stops the cache from ever again growing into a
- * shared-host inode-quota problem.
+ * Lock for building one title, so simultaneous requests for it do not repeat
+ * the work. Titles share 256 lock files, which bounds the file count; two
+ * different titles colliding is rare and only means "try again shortly".
  */
-function tmdb_cache_gc() {
-    $entries = @scandir(TMDB_CACHE_DIR);
+function acquire_title_lock($type, $id) {
+    return try_lock('title-' . (crc32("$type:$id") % 256));
+}
+
+function release_lock($lock) {
+    if (is_resource($lock)) fclose($lock);
+}
+
+// --- Cleanup ----------------------------------------------------------------
+
+/** Schedule a cleanup for after the response, if none ran in the last hour. */
+function cache_gc_later($dir, $max_files, $max_age) {
+    static $scheduled = [];
+    if (isset($scheduled[$dir])) return;
+    $scheduled[$dir] = true;
+    $marker = storage_dir(LOCK_DIR) . '/cleanup-' . basename($dir);
+    $last = @filemtime($marker);
+    if ($last !== false && time() - $last < 3600) return;
+    register_shutdown_function(function () use ($dir, $max_files, $max_age, $marker) {
+        $lock = try_lock('cleanup');
+        if (!$lock) return;
+        clearstatcache();
+        $last = @filemtime($marker);
+        // An unwritable marker would mean a scan on every page: skip instead.
+        if (($last === false || time() - $last >= 3600) && @touch($marker)) {
+            cache_gc($dir, $max_files, $max_age);
+        }
+        release_lock($lock);
+    });
+}
+
+/**
+ * Keep a cache directory's file count bounded: drop files past $max_age, then
+ * the oldest ones over $max_files. Deletes at most 2,000 files per run, so a
+ * big backlog is cleared over a few hours instead of in one burst of disk use.
+ */
+function cache_gc($dir, $max_files, $max_age) {
+    $entries = @scandir($dir);
     if ($entries === false) return;
 
-    $now = time();
     $files = [];
     foreach ($entries as $name) {
-        if (substr($name, -5) !== '.json') continue;
-        $path = TMDB_CACHE_DIR . '/' . $name;
-        $mtime = @filemtime($path);
-        if ($mtime === false) continue;
-
-        if ($now - $mtime > TMDB_CACHE_MAX_AGE) {
-            @unlink($path);
-            continue;
-        }
-        $files[$path] = $mtime;
+        if ($name[0] === '.') continue; // ., .. and .htaccess
+        $mtime = @filemtime("$dir/$name");
+        if ($mtime !== false) $files["$dir/$name"] = $mtime;
     }
+    asort($files); // oldest first
 
-    $excess = count($files) - TMDB_CACHE_MAX_FILES;
-    if ($excess <= 0) return;
-
-    asort($files); // oldest mtime first
-    foreach (array_slice(array_keys($files), 0, $excess) as $path) {
+    $excess = count($files) - $max_files;
+    $oldest_allowed = time() - $max_age;
+    $deleted = 0;
+    foreach ($files as $path => $mtime) {
+        if ($deleted >= 2000 || ($deleted >= $excess && $mtime >= $oldest_allowed)) break;
         @unlink($path);
+        $deleted++;
     }
 }
 
@@ -294,17 +395,19 @@ function tmdb_fetch($endpoint, $ttl = 3600) {
  *
  * $endpoints is [key => endpoint]. $ttl is either a single seconds value
  * applied to every endpoint, or a [key => seconds] map for per-endpoint
- * cache lifetimes. Returns [key => decoded array|null], preserving keys.
+ * cache lifetimes. A lifetime of 0 neither reads nor writes the cache.
+ * Returns [key => decoded array|null], preserving keys.
  * Cache hits are served without touching the network; only misses are
  * sent out, in parallel, via curl_multi.
  */
 function tmdb_fetch_multi(array $endpoints, $ttl = 3600) {
     $results = [];
     $pending = [];
+    $ttls = [];
 
     foreach ($endpoints as $key => $endpoint) {
-        $entry_ttl = is_array($ttl) ? ($ttl[$key] ?? 3600) : $ttl;
-        $cached = tmdb_cache_get($endpoint, $entry_ttl);
+        $ttls[$key] = is_array($ttl) ? ($ttl[$key] ?? 3600) : $ttl;
+        $cached = tmdb_cache_get($endpoint, $ttls[$key]);
         if ($cached !== null) {
             $results[$key] = $cached;
         } else {
@@ -314,17 +417,54 @@ function tmdb_fetch_multi(array $endpoints, $ttl = 3600) {
 
     if (empty($pending)) return $results;
 
-    $mh = curl_multi_init();
-    $handles = [];
+    $responses = tmdb_request($pending);
+    // Told to slow down: wait a moment and ask once more for just those.
+    $limited = array_filter($responses, fn($r) => $r['code'] === 429);
+    if ($limited) {
+        sleep(1);
+        $responses = array_replace($responses, tmdb_request(array_intersect_key($pending, $limited)));
+    }
 
     foreach ($pending as $key => $endpoint) {
+        $results[$key] = $responses[$key]['data'];
+        if ($results[$key] !== null) {
+            if ($ttls[$key] > 0) tmdb_cache_set($endpoint, $results[$key]);
+        } elseif ($responses[$key]['code'] !== 404) {
+            // 404 is a real answer (no such title or person). Anything else
+            // that came back empty is a timeout, rate limit or outage.
+            tmdb_had_failure(true);
+        }
+    }
+    return $results;
+}
+
+/**
+ * Send the requests and return [key => ['code' => int, 'data' => array|null]].
+ *
+ * Requests travel together over a few shared connections (HTTP/2) rather than
+ * opening one each. The handle is kept until the script ends, so later rounds
+ * reuse the connection.
+ */
+function tmdb_request(array $endpoints) {
+    static $mh = null;
+    if ($mh === null) {
+        $mh = curl_multi_init();
+        curl_multi_setopt($mh, CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX);
+        curl_multi_setopt($mh, CURLMOPT_MAX_HOST_CONNECTIONS, TMDB_MAX_CONNECTIONS);
+    }
+
+    $handles = [];
+    foreach ($endpoints as $key => $endpoint) {
         $ch = curl_init(tmdb_build_url($endpoint));
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => TMDB_TIMEOUT,
+            CURLOPT_CONNECTTIMEOUT => TMDB_CONNECT_TIMEOUT,
             CURLOPT_TIMEOUT => TMDB_TIMEOUT,
             CURLOPT_HTTPHEADER => ['Accept: application/json'],
+            CURLOPT_ENCODING => '', // accept compressed answers
             CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_2TLS,
+            CURLOPT_PIPEWAIT => true, // wait to share a connection, don't open another
         ]);
         curl_multi_add_handle($mh, $ch);
         $handles[$key] = $ch;
@@ -333,27 +473,44 @@ function tmdb_fetch_multi(array $endpoints, $ttl = 3600) {
     $active = null;
     do {
         $status = curl_multi_exec($mh, $active);
-        if ($active) curl_multi_select($mh);
+        // -1 means nothing to wait on yet; pause so this never spins the CPU.
+        if ($active && curl_multi_select($mh) === -1) usleep(5000);
     } while ($active && $status == CURLM_OK);
 
+    $responses = [];
     foreach ($handles as $key => $ch) {
-        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $body = curl_multi_getcontent($ch);
         $data = null;
-        if (!curl_errno($ch) && $http_code >= 200 && $http_code < 300 && $body) {
+        if (!curl_errno($ch) && $code >= 200 && $code < 300 && $body) {
             $decoded = json_decode($body, true);
-            if (is_array($decoded)) {
-                $data = $decoded;
-                tmdb_cache_set($pending[$key], $data);
-            }
+            if (is_array($decoded)) $data = $decoded;
         }
-        $results[$key] = $data;
+        $responses[$key] = ['code' => $code, 'data' => $data];
         curl_multi_remove_handle($mh, $ch);
         curl_close($ch);
     }
+    return $responses;
+}
 
-    curl_multi_close($mh);
-    return $results;
+/**
+ * Whether any TMDB call in this request failed. A page built from incomplete
+ * answers is shown, but must not be kept as if it were the full one.
+ */
+function tmdb_had_failure($mark = false) {
+    static $failed = false;
+    if ($mark) $failed = true;
+    return $failed;
+}
+
+/**
+ * Everything TMDB knows about one title, in a single call: its details plus
+ * similar titles, recommendations, credits, keywords and watch providers.
+ * Not cached here; the finished page is.
+ */
+function tmdb_title_bundle($type, $id) {
+    return tmdb_fetch(($type === 'tv' ? '/tv/' : '/movie/') . (int) $id
+        . '?append_to_response=similar,recommendations,credits,keywords,watch/providers', 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -477,12 +634,12 @@ function tmdb_genre_names($item, array $genre_map = [], $limit = 3) {
 // ---------------------------------------------------------------------------
 
 function find_movies($movie_title) {
-    $data = tmdb_fetch("/search/movie?query=" . urlencode($movie_title), 3600);
+    $data = tmdb_fetch("/search/movie?query=" . urlencode($movie_title), 0);
     return $data['results'] ?? [];
 }
 
 function find_shows($show_name) {
-    $data = tmdb_fetch("/search/tv?query=" . urlencode($show_name), 3600);
+    $data = tmdb_fetch("/search/tv?query=" . urlencode($show_name), 0);
     return $data['results'] ?? [];
 }
 
@@ -950,9 +1107,9 @@ function rank_best_matches(array $subject, $media_type, array $pools, array $sig
 //  - similar: TMDB's own "similar" endpoint
 //  - related: everything gathered from the main cast's filmography
 //
-// Everything the page needs is fetched in two parallel rounds: the first for
-// facts that only need the subject id, the second for the person filmographies
-// and discovery queries that depend on the first round's answers.
+// Everything the page needs comes from two steps: one merged call for the title
+// itself (tmdb_title_bundle), then one parallel round for the filmographies and
+// discovery queries that depend on its answer.
 // ---------------------------------------------------------------------------
 
 function build_recommendations($subject, $locale, $media_type) {
@@ -970,48 +1127,25 @@ function build_recommendations($subject, $locale, $media_type) {
     $subject_year = (int) tmdb_year($subject);
     $language = $subject['original_language'] ?? '';
 
-    $base = $media_type === 'tv' ? '/tv' : '/movie';
-
-    // --- Round 1: everything keyed only on the subject id --------------------
-    $round1 = [
-        'similar' => "$base/$id/similar",
-        'recommendations' => "$base/$id/recommendations",
-        'credits' => "$base/$id/credits",
-        'keywords' => "$base/$id/keywords",
-        'providers' => "$base/$id/watch/providers",
-        'genres' => $media_type === 'tv' ? '/genre/tv/list' : '/genre/movie/list',
-    ];
-    $collection_id = $subject['belongs_to_collection']['id'] ?? null;
-    if ($collection_id) $round1['collection'] = "/collection/$collection_id";
-
-    $primary = tmdb_fetch_multi($round1, [
-        'similar' => 21600, 'recommendations' => 21600, 'credits' => 86400,
-        'keywords' => 604800, 'providers' => 86400, 'genres' => 604800,
-        'collection' => 604800,
-    ]);
-
-    $similar = array_slice($primary['similar']['results'] ?? [], 0, 20);
-    $recommended = array_slice($primary['recommendations']['results'] ?? [], 0, 20);
-    $cast = array_slice($primary['credits']['cast'] ?? [], 0, 5);
-    $collection_parts = $primary['collection']['parts'] ?? [];
+    // --- Already in the merged title call (see tmdb_title_bundle) ------------
+    $similar = array_slice($subject['similar']['results'] ?? [], 0, 20);
+    $recommended = array_slice($subject['recommendations']['results'] ?? [], 0, 20);
+    $cast = array_slice($subject['credits']['cast'] ?? [], 0, 5);
     // Movies return `keywords`, shows return `results`.
-    $keywords = $primary['keywords']['keywords'] ?? ($primary['keywords']['results'] ?? []);
-
-    $genre_map = [];
-    foreach ($primary['genres']['genres'] ?? [] as $genre) {
-        if (isset($genre['id'], $genre['name'])) $genre_map[$genre['id']] = $genre['name'];
-    }
-    $watch_url = $primary['providers']['results'][$locale]['link'] ?? '';
+    $keywords = $subject['keywords']['keywords'] ?? ($subject['keywords']['results'] ?? []);
+    $watch_url = $subject['watch/providers']['results'][$locale]['link'] ?? '';
 
     // Whoever shaped the thing: a film's director, a show's creator.
     $director = null;
-    foreach ($primary['credits']['crew'] ?? [] as $member) {
+    foreach ($subject['credits']['crew'] ?? [] as $member) {
         if (($member['job'] ?? '') === 'Director' && !empty($member['id'])) { $director = $member; break; }
     }
     if (!$director && !empty($subject['created_by'][0]['id'])) $director = $subject['created_by'][0];
 
-    // --- Round 2: filmographies and discovery, all in parallel ---------------
-    $round2 = [];
+    // --- Franchise, filmographies and discovery, all in parallel -------------
+    $round2 = ['genres' => $media_type === 'tv' ? '/genre/tv/list' : '/genre/movie/list'];
+    $collection_id = $subject['belongs_to_collection']['id'] ?? null;
+    if ($collection_id) $round2['collection'] = "/collection/$collection_id";
     foreach ($cast as $member) {
         if (!empty($member['id'])) $round2["cast:{$member['id']}"] = "/person/{$member['id']}/combined_credits";
     }
@@ -1036,7 +1170,17 @@ function build_recommendations($subject, $locale, $media_type) {
     // parallel round so the thematic shelf costs no extra round trip.
     $round2 += thematic_discovery_endpoints($subject, $keywords, 10);
 
-    $fetched = tmdb_fetch_multi($round2, 86400);
+    // Only the genre names are stored: one small file shared by every page.
+    // The finished page is the cache for everything else.
+    $ttls = array_fill_keys(array_keys($round2), 0);
+    $ttls['genres'] = 604800;
+    $fetched = tmdb_fetch_multi($round2, $ttls);
+
+    $collection_parts = $fetched['collection']['parts'] ?? [];
+    $genre_map = [];
+    foreach ($fetched['genres']['genres'] ?? [] as $genre) {
+        if (isset($genre['id'], $genre['name'])) $genre_map[$genre['id']] = $genre['name'];
+    }
 
     // --- Cast / director filmographies --------------------------------------
     $related = [];
@@ -1171,40 +1315,29 @@ function find_show_recommendations($show, $locale) {
 }
 
 function find_movie_recommendations_by_id($id, $locale) {
-    $movie = tmdb_fetch("/movie/$id", 86400);
+    $movie = tmdb_title_bundle('movie', $id);
     if (!$movie) return null;
     return find_movie_recommendations($movie, $locale);
 }
 
 function find_show_recommendations_by_id($id, $locale) {
-    $show = tmdb_fetch("/tv/$id", 86400);
+    $show = tmdb_title_bundle('tv', $id);
     if (!$show) return null;
     return find_show_recommendations($show, $locale);
 }
 
+/** The TMDB id a typed title means, or null when nothing matches. */
+function find_title_id($type, $name) {
+    $match = pick_search_match($type === 'tv' ? find_shows($name) : find_movies($name), $name);
+    return !empty($match['id']) ? (int) $match['id'] : null;
+}
+
 /**
- * Resolves everything a search results page needs. The subject lookup is one
- * round trip; build_recommendations() then does the rest in two parallel
- * batches. Popular and top-rated lists no longer load here — they say nothing
- * about the title being searched for, so they live on the home page instead.
+ * Everything a results page needs, from a title's tmdb_title_bundle().
+ * Popular and top-rated lists do not load here: they say nothing about the
+ * title being searched for, so they live on the home page instead.
  */
-function get_recommendations_page($type, $id, $name, $locale = 'US') {
-    if ($type !== 'movie' && $type !== 'tv') return null;
-
-    $base = $type === 'tv' ? '/tv' : '/movie';
-
-    if (!empty($id)) {
-        $subject = tmdb_fetch("$base/$id", 86400);
-    } else {
-        $found = $type === 'tv' ? find_shows($name) : find_movies($name);
-        $subject = pick_search_match($found, $name);
-        // Search results are trimmed down; the detail record carries the
-        // franchise, runtime and IMDb id the engine and hero want.
-        if (!empty($subject['id'])) {
-            $detail = tmdb_fetch("$base/{$subject['id']}", 86400);
-            if ($detail) $subject = $detail;
-        }
-    }
+function get_recommendations_page($type, $subject, $locale = 'US') {
     if (!$subject) return null;
 
     $recommendations = build_recommendations($subject, $locale, $type);

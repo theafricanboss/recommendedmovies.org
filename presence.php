@@ -6,6 +6,8 @@
  * counted, bots included, but one visitor counts once however many pages they
  * open. Answers {"count": n}, or {"count": null} when the number is below
  * PRESENCE_MIN or the file cannot be used, which keeps the badge hidden.
+ * Answers {"busy": true} when another ping holds the file: waiting in line
+ * would tie up PHP processes, so the page keeps the number it has.
  *
  * No database: one small JSON file in ../storage, outside the web root and the
  * repository. It holds no IP addresses, only keyed hashes and last-seen times.
@@ -20,18 +22,19 @@ const PRESENCE_MAX = 20000;     // cap on stored visitors, bounds the file size
 ini_set('display_errors', '0');
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
+header('X-LiteSpeed-Cache-Control: no-cache');
 header('X-Robots-Tag: noindex');
 
-/** Record this visitor and return how many were seen in the window, or null. */
+/** Record this visitor. Returns how many were seen, null on error, false if busy. */
 function presence_ping($file, $visitor, $now) {
     $dir = dirname($file);
     if (!is_dir($dir)) @mkdir($dir, 0755, true);
     $handle = @fopen($file, 'c+');
     if (!$handle) return null;
     // Exclusive lock: simultaneous pings must not overwrite each other.
-    if (!flock($handle, LOCK_EX)) {
+    if (!flock($handle, LOCK_EX | LOCK_NB)) {
         fclose($handle);
-        return null;
+        return false;
     }
 
     $data = json_decode((string) stream_get_contents($handle), true);
@@ -80,4 +83,8 @@ $ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
 $visitor = $ip . '|' . ($_SERVER['HTTP_USER_AGENT'] ?? '');
 $count = presence_ping(dirname(__DIR__) . '/storage/presence.json', $visitor, time());
 
+if ($count === false) {
+    echo json_encode(['busy' => true]);
+    exit;
+}
 echo json_encode(['count' => $count !== null && $count >= PRESENCE_MIN ? $count : null]);
