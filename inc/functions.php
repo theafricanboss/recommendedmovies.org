@@ -21,13 +21,10 @@ define('TMDB_URL', "https://api.themoviedb.org/3");
 // trip and matches https://developer.themoviedb.org/docs/image-basics.
 define('TMDB_IMG', "https://image.tmdb.org/t/p");
 // Directories of our own next to .env, not the system's shared /tmp.
-// On CloudLinux/CageFS shared hosting, sys_get_temp_dir() resolves to a
-// jailed, quota-limited /tmp, where a cache trips the account's inode quota.
-// Living beside .env keeps these outside any such jail, outside the web root,
-// and easy for the account owner to find and clear by hand.
+// Outside the web root, and easy to find and clear by hand.
 define('STORAGE_DIR', dirname(__DIR__, 2) . '/storage');
 define('TMDB_CACHE_DIR', STORAGE_DIR . '/tmdb-cache'); // shared lists only
-define('TMDB_CACHE_MAX_FILES', 1000); // hard cap: bounds inode usage regardless of traffic
+define('TMDB_CACHE_MAX_FILES', 1000); // hard cap on the number of files
 define('TMDB_CACHE_MAX_AGE', 777600); // 9 days: past every lifetime used in this file
 define('TMDB_TIMEOUT', 10); // seconds allowed per TMDB request, queueing included
 define('TMDB_CONNECT_TIMEOUT', 3); // seconds allowed to open a connection
@@ -36,8 +33,7 @@ define('TMDB_MAX_CONNECTIONS', 4); // per PHP process; requests share these
 // pages are cached, so a spoofed Host would be stored and served to everyone.
 define('SITE_URL', 'https://recommendedmovies.org');
 // Rendered results pages: one gzipped file per title, the only thing a page
-// leaves on disk. Storing the 40-odd TMDB responses behind each page is what
-// exhausted the host's disk operations (IOPS) limit.
+// leaves on disk.
 define('PAGE_CACHE_DIR', STORAGE_DIR . '/page-cache');
 define('PAGE_CACHE_TTL', 604800); // 7 days until a page is rebuilt
 define('PAGE_CACHE_RETRY', 600); // 10 minutes before retrying a page TMDB failed on
@@ -46,11 +42,9 @@ define('PAGE_CACHE_MAX_FILES', 10000);
 define('PAGE_CACHE_MAX_AGE', 2592000); // 30 days; expired copies are the fallback when busy
 // Raise this after changing page markup, so stored pages are rebuilt.
 define('PAGE_CACHE_VERSION', 1);
-define('PAGE_CDN_TTL', 43200); // 12 hours a CDN or LiteSpeed may keep its own copy
+define('PAGE_CDN_TTL', 43200); // 12 hours a CDN or server cache may keep its own copy
 
-// Uncached pages being built at once, across all visitors. The hosting plan's
-// process limit is shared by every site on it; this keeps a crawler from
-// using it up here.
+// Pages being built at once, across all visitors.
 define('MAX_PAGE_BUILDS', 6);
 define('LOCK_DIR', STORAGE_DIR . '/locks');
 

@@ -29,11 +29,7 @@ The `client` folder is the web root. The `.env` file and the cache folder sit on
 ```
 recommended-movies/
 ├── .env                  # TMDB_API_KEY=...
-├── storage/              # created automatically
-│   ├── page-cache/       # rendered pages, one file per title
-│   ├── tmdb-cache/       # shared TMDB lists (home page, sitemap, genres)
-│   ├── locks/            # limits on simultaneous page builds
-│   └── presence.json     # live visitor count
+├── storage/              # created automatically: cached pages and lists
 └── client/               # web root (this repository)
 ```
 
@@ -60,20 +56,18 @@ Then open `http://localhost:8090`. Without `router.php`, title pages such as `/m
 
 **Before uploading**
 
-1. Back up the live site, including any existing `.htaccess`. If the server already has one (for example from cPanel), merge these rules into it instead of overwriting it.
+1. Back up the live site, including any existing `.htaccess`. If the server already has one, merge these rules into it instead of overwriting it.
 2. Check the server runs PHP 8.x (7.4 at least) with `curl`, `mbstring`, `iconv` and `zlib`.
 3. Put `.env` (with `TMDB_API_KEY`) one level above the web root, and make sure PHP can create and write the `storage` folder next to it.
 4. Upload the `client` folder as the web root, without `.git` or the ignored logo drafts, then run `composer install --no-dev` (or upload `vendor/`).
-5. If page markup changed since the last deploy, raise `PAGE_CACHE_VERSION` in `inc/functions.php` (see [Caching](#caching-and-crawler-load)).
+5. If page markup changed since the last deploy, raise `PAGE_CACHE_VERSION` in `inc/functions.php` (see [Caching](#caching)).
 
 **Right after uploading**
 
-6. If the site is behind Cloudflare: **Caching > Configuration > Purge Everything**, so it stops serving old pages. Also check:
-    - SSL/TLS mode is **Full (strict)**, or **Full** if the host has no certificate. **Flexible** combined with the HTTPS redirect can loop.
-    - Cloudflare's managed robots.txt feature (AI Crawl Control) is off, so it does not replace this site's `robots.txt`.
+6. Purge the CDN and server caches, so they stop serving old pages.
 7. Check that:
     - `/`, `/movie/27205-inception`, `/search.php?t=movie&n=Fast+%26+Furious` and `/sitemap.xml` load.
-    - `/inc/functions.php`, `/.env`, `/vendor/autoload.php` and `/nope` show the "Page not found" page.
+    - Project files and unknown addresses show the "Page not found" page.
     - `http://` and `www.` addresses redirect to `https://recommendedmovies.org`.
     - The whole site returning a 500 error means the host does not allow `Options` in `.htaccess`: delete the `Options -Indexes` line.
 8. Submit `sitemap.xml` in Google Search Console and Bing Webmaster Tools. Run one title page through Google's Rich Results Test and the Facebook Sharing Debugger.
@@ -106,7 +100,7 @@ privacy.php       Privacy policy
 presence.php      Live visitor count for the badge (JSON)
 sitemap.php       XML sitemap of trending, popular and top rated titles
 router.php        Router for PHP's built-in server (local development only)
-.htaccess         Clean URLs, sitemap and icon aliases, blocks vendor/ and project files
+.htaccess         Clean URLs, sitemap and icon aliases, caching and security headers
 robots.txt        Crawler rules and crawl delays
 llms.txt          Site summary for AI answer engines
 inc/
@@ -126,38 +120,26 @@ assets/
 
 The Inter typeface is self-hosted in `assets/fonts` (SIL Open Font License, see `assets/fonts/OFL.txt`), so visitors' browsers do not contact Google Fonts.
 
-Missing pages, and the files `.htaccess` blocks, show `404.php`. Error pages are never cached, so a brief TMDB outage cannot leave a CDN serving "Nothing found" for hours.
+Missing pages show `404.php`. Error pages are never cached.
 
-PHP errors are logged, not shown to visitors, unless the site runs on `localhost` or PHP's built-in server.
+## Caching
 
-## Caching and crawler load
-
-An uncached results page needs roughly 20 to 50 TMDB calls, and every page links to about 60 more titles, so a crawler can always find uncached pages. These limits keep that from exhausting the hosting plan, whose process and disk limits are shared by every site on it:
-
-- **One file per title.** A finished page is saved gzipped in `../storage/page-cache` for 7 days (`PAGE_CACHE_TTL`). The TMDB responses behind it are not stored. A typed search adds one tiny file that remembers which title it meant, then shares that title's page. "No such title" answers are remembered for 1 day. The folder is capped at 10,000 files.
-- **At most 6 pages are built at once** (`MAX_PAGE_BUILDS`), and only one request builds a given title. Other requests get an expired copy if there is one, otherwise a `503` "try again shortly" page with `Retry-After: 120`. Locks are empty files in `../storage/locks`.
-- **When TMDB fails**, an older copy is served if there is one. A page built from incomplete answers is kept for 10 minutes only (`PAGE_CACHE_RETRY`), so an outage does not cause a rebuild on every visit.
-- **Shared connections.** A title's own data is fetched in one merged call. The rest share up to 4 connections (`TMDB_MAX_CONNECTIONS`) over HTTP/2.
-- **Shared lists** (home page, sitemap, genres) are cached in `../storage/tmdb-cache`, capped at 1,000 files.
-- **Cleanup** runs at most once an hour per folder, after the response is sent, and deletes at most 2,000 files per run.
-- **After changing page markup, raise `PAGE_CACHE_VERSION`** in `inc/functions.php`. Stored pages are then rebuilt as they are visited, and the old ones stay available as a fallback. Then purge the CDN and the LiteSpeed cache, which can otherwise keep old pages for up to 12 hours.
-- **LiteSpeed cache.** On LiteSpeed hosts, `CacheLookup on` in `.htaccess` plus the `X-LiteSpeed-Cache-Control` header let the server answer repeat visits without starting PHP. A working setup shows `X-LiteSpeed-Cache: hit` on the second request. Each cached page is a file that counts towards the inode limit.
-- **HTTP caching.** Pages send `Cache-Control` headers so a CDN can serve them without reaching PHP. Results pages are kept 5 minutes in the browser and 12 hours on the CDN; the home page 10 minutes and 6 hours.
+- **Results pages** are saved after they are first built, and repeat visits get the saved copy. Searching by name shares the title's page. If TMDB is unavailable, an older copy is served when there is one.
+- **Shared lists** (home page, sitemap, genres) are cached separately.
+- **After changing page markup, raise `PAGE_CACHE_VERSION`** in `inc/functions.php`, so stored pages are rebuilt. Then purge the CDN and server caches, which can otherwise keep old pages for hours.
+- **HTTP caching.** Pages send `Cache-Control` headers for browsers and CDNs.
 - **Stylesheet.** Pages link `app.css?v=<file modification time>`, so editing the stylesheet changes its URL and browsers fetch the new one on their next page view. That is why `.htaccess` can let browsers keep CSS for 30 days.
-- **Cloudflare.** If the site is behind Cloudflare, add a Cache Rule to cache `/`, `/movie/*`, `/tv/*`, `/search.php` and the text pages, using the origin's cache headers. A rate limiting rule on the results pages also helps against bots that ignore `robots.txt`.
-- **Crawlers.** `robots.txt` lets search engines and AI search bots index everything. AI training bots get a 60-second crawl delay and are kept off results pages. Bytespider is blocked, in `robots.txt` and with a 403 in `.htaccess`. To block another crawler that ignores `robots.txt`, add its name to that `.htaccess` rule.
+- **Crawlers.** `robots.txt` sets what each group of crawlers may visit and how fast. Search engines and AI search bots may index the whole site.
 
 ## Live visitor badge
 
 The badge at the bottom left reads "{n} live users". It needs no database.
 
-- **What it counts:** visitors that pinged `presence.php` in the last 30 minutes. Every ping counts, bots included, but each visitor counts once however many pages they open. It shows recent activity, not only people on the site at this second.
-- **Pings:** each visitor's browser pings at most once every 5 minutes, however many pages or tabs are open, and only while a tab is visible (`inc/footer.php`). The last count and ping time are kept in local storage (`rm-live`). If another ping is being saved at that moment, the server answers `{"busy": true}` instead of waiting. Each reply carries the current count, so the number updates without a reload, up to 5 minutes behind. This works on cached pages too. Bots that do not run JavaScript never ping, so they are not counted.
+- **What it counts:** visitors seen in the last 30 minutes, not only people on the site at this second. Each visitor counts once however many pages they open. The number updates without a reload, on cached pages too (`inc/footer.php`, `presence.php`).
 - **Minimum:** below 5 visitors the server answers `{"count": null}` and the badge stays hidden.
-- **Telling visitors apart:** a keyed hash of IP address and browser name, with a key replaced daily. People on one network with identical browsers count as one.
-- **Storage:** `../storage/presence.json`, outside the web root and this repository. It holds no IP addresses. Deleting it only resets the count.
+- **Privacy:** no IP addresses are stored.
 - **Settings:** `PRESENCE_WINDOW` and `PRESENCE_MIN` at the top of `presence.php`. If you change either, update `privacy.php` and `llms.txt` too.
-- **CDN:** the response is sent with `Cache-Control: no-store`. Do not add a Cloudflare rule that caches `/presence.php`.
+- **CDN:** `/presence.php` must never be cached.
 - **Layout:** styles are in section 16 of `assets/app.css`. On screens up to 1320px the badge is hidden while the cookie notice is showing. Error pages built by `echo_error()` do not show it.
 
 ## SEO and sharing
@@ -191,7 +173,7 @@ Every page that uses `inc/header.php` and `inc/footer.php` carries two promotion
 
 Every link to the booking page carries `utm_source=recommendedmovies&utm_medium=referral&utm_campaign=site_promo`, with `utm_content` set to `announcement_bar`, `floating_button`, `footer` or `about_page`.
 
-Styles are in section 15 of `assets/app.css`. Error pages built by `echo_error()` do not show either promotion. After changing either one, raise `PAGE_CACHE_VERSION` and purge the CDN and LiteSpeed cache, so cached results pages pick up the new markup.
+Styles are in section 15 of `assets/app.css`. Error pages built by `echo_error()` do not show either promotion. After changing either one, raise `PAGE_CACHE_VERSION` and purge the CDN and server caches, so cached results pages pick up the new markup.
 
 ## Contributing
 

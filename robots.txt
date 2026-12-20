@@ -3,8 +3,8 @@
 # It is honored by some crawlers (e.g. ClaudeBot, Bingbot) and ignored by others (e.g. Googlebot).
 # A crawler obeys only the most specific group matching its user agent.
 
-# AI training crawlers: heaviest traffic, no search or referral benefit.
-# Slowed down and kept off the results pages, which are the costly ones.
+# AI training crawlers: no search or referral benefit, so they are slowed down
+# and kept off the results pages.
 User-agent: ClaudeBot
 User-agent: GPTBot
 User-agent: CCBot

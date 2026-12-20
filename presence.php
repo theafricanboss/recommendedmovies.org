@@ -2,12 +2,11 @@
 /**
  * Live visitor count for the badge at the bottom left of every page.
  *
- * Each open page pings this address (see inc/footer.php). Every ping is
- * counted, bots included, but one visitor counts once however many pages they
- * open. Answers {"count": n}, or {"count": null} when the number is below
+ * Each open page pings this address (see inc/footer.php). One
+ * visitor counts once however many pages they open. Answers {"count": n}, or {"count": null} when the number is below
  * PRESENCE_MIN or the file cannot be used, which keeps the badge hidden.
- * Answers {"busy": true} when another ping holds the file: waiting in line
- * would tie up PHP processes, so the page keeps the number it has.
+ * Answers {"busy": true} when another ping holds the file; the page then
+ * keeps the number it has.
  *
  * No database: one small JSON file in ../storage, outside the web root and the
  * repository. It holds no IP addresses, only keyed hashes and last-seen times.
@@ -78,8 +77,8 @@ function presence_hash($visitor, $key) {
     return 'v' . substr(hash_hmac('sha256', $visitor, $key), 0, 20);
 }
 
-// Behind Cloudflare, REMOTE_ADDR is Cloudflare's own address.
-$ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
+// Only the connection's own address: request headers can be faked.
+$ip = $_SERVER['REMOTE_ADDR'] ?? '';
 $visitor = $ip . '|' . ($_SERVER['HTTP_USER_AGENT'] ?? '');
 $count = presence_ping(dirname(__DIR__) . '/storage/presence.json', $visitor, time());
 

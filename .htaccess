@@ -1,7 +1,6 @@
 # Apache rules for recommendedmovies.org
-# If the live server already has an .htaccess (e.g. one added by the host or
-# cPanel for PHP version or HTTPS), merge these rules into it instead of
-# overwriting it.
+# If the live server already has an .htaccess (e.g. one added by the
+# host), merge these rules into it instead of overwriting it.
 
 # No folder listings (e.g. /assets/). If the host forbids "Options" in
 # .htaccess the whole site returns a 500 error: delete this line if so.
