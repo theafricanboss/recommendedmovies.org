@@ -1,4 +1,6 @@
 .env
+*.csv
+*.zip
 /vendor/*
 /config/app.php
 

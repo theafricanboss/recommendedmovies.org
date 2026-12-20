@@ -9,18 +9,18 @@ User-agent: ClaudeBot
 User-agent: GPTBot
 User-agent: CCBot
 User-agent: meta-externalagent
-Crawl-delay: 60
+Crawl-delay: 90
 Disallow: /search.php
 Disallow: /movie/
 Disallow: /tv/
 
-# AI search/answer crawlers: these cite and link back, so they may index
-# everything, at a slower pace.
+# AI search/answer crawlers: these cite and link back, so they may index everything, at a slower pace.
 User-agent: OAI-SearchBot
 User-agent: DuckAssistBot
 User-agent: PerplexityBot
 User-agent: meta-webindexer
-Crawl-delay: 10
+User-agent: Claude-SearchBot
+Crawl-delay: 45
 Allow: /
 
 # Meta link previews (Facebook, WhatsApp, Instagram): needed so shared
@@ -35,7 +35,7 @@ Disallow: /
 
 # Search engines and everyone else: index the whole site
 User-agent: *
-Crawl-delay: 2
+Crawl-delay: 5
 Allow: /
 
 # Sitemap of the homepage and popular titles
